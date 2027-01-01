@@ -1,0 +1,6 @@
+{
+  "name": "Singo Engineering ERP",
+  "description": "Enterprise Resource Planning system for Singo Engineering India Pvt Ltd covering multi-company admin, tendering, contracts, WBS planning, procurement, inventory, plant & fleet, payroll, e-MB billing, QA/QC, finance, and DLP management with Gov vs. Private logic.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

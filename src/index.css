@@ -1,0 +1,772 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Outfit", "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --color-singo: #2563eb;
+  --color-singo-hover: #1d4ed8;
+  --color-singo-soft: #eff6ff;
+}
+
+/* ============================================================================
+   Singo Engineering ERP — Ultra-Modern Adaptive Workspace Theme System
+   Light Airy Floating Shell (Light Mode) · Sculpted Obsidian Glass (Dark Mode)
+   ============================================================================ */
+
+/* 1. Electric Cobalt (Flagship Modern Default) */
+:root,
+html[data-theme="electric"] {
+  --accent: #2563eb;
+  --accent-deep: #1d4ed8;
+  --accent-hover: #1e40af;
+  --accent-contrast: #ffffff;
+  --accent-soft: #eef4ff;
+  --accent-soft-dark: rgb(59 130 246 / 0.16);
+  --accent-text: #1d4ed8;
+  --accent-text-dark: #93c5fd;
+  --accent-ring: rgb(37 99 235 / 0.28);
+  --accent-glow: rgb(37 99 235 / 0.24);
+  --app-bg: #f5f7fb;
+  --app-bg-accent:
+    radial-gradient(920px 440px at 85% -12%, rgb(37 99 235 / 0.08), transparent 62%),
+    radial-gradient(640px 360px at 12% 100%, rgb(14 165 233 / 0.05), transparent 60%);
+  --app-surface: #ffffff;
+  --app-surface-muted: #f8fafd;
+  --app-border: #e5e9f2;
+  --glass-surface: rgb(255 255 255 / 0.78);
+  --card-shadow: 0 1px 2px rgb(15 23 42 / 0.03), 0 10px 28px -18px rgb(15 23 42 / 0.11);
+  --rail-bg: #ffffff;
+  --rail-surface: #f4f7fc;
+  --rail-glow: linear-gradient(180deg, rgb(37 99 235 / 0.04) 0%, transparent 28%);
+  --rail-border: #e5e9f2;
+  --rail-text: #334155;
+  --rail-text-strong: #0f172a;
+  --rail-muted: #7c8aa5;
+  --rail-hover: #f1f5fb;
+  --rail-active-bg: #eef4ff;
+  --rail-active-text: #1d4ed8;
+}
+
+html.dark,
+html.dark[data-theme="electric"] {
+  --accent: #3b82f6;
+  --accent-deep: #2563eb;
+  --accent-hover: #60a5fa;
+  --accent-contrast: #ffffff;
+  --accent-glow: rgb(59 130 246 / 0.3);
+  --app-bg: #08090d;
+  --app-bg-accent:
+    radial-gradient(960px 460px at 85% -10%, rgb(59 130 246 / 0.12), transparent 62%),
+    radial-gradient(640px 380px at 8% 100%, rgb(14 165 233 / 0.06), transparent 60%);
+  --app-surface: #101219;
+  --app-surface-muted: #151822;
+  --app-border: rgb(255 255 255 / 0.08);
+  --glass-surface: rgb(16 18 25 / 0.78);
+  --card-shadow: 0 1px 0 rgb(255 255 255 / 0.04) inset, 0 14px 32px -20px rgb(0 0 0 / 0.65);
+  --rail-bg: #0d0f15;
+  --rail-surface: #151923;
+  --rail-glow: linear-gradient(180deg, rgb(59 130 246 / 0.09) 0%, transparent 32%);
+  --rail-border: rgb(255 255 255 / 0.07);
+  --rail-text: #9aa5be;
+  --rail-text-strong: #f8fafc;
+  --rail-muted: #64708a;
+  --rail-hover: rgb(255 255 255 / 0.05);
+  --rail-active-bg: rgb(59 130 246 / 0.16);
+  --rail-active-text: #93c5fd;
+}
+
+/* 2. Studio Iris (Modern Violet-Indigo) */
+html[data-theme="violet"] {
+  --accent: #6d28d9;
+  --accent-deep: #5b21b6;
+  --accent-hover: #4c1d95;
+  --accent-contrast: #ffffff;
+  --accent-soft: #f3efff;
+  --accent-soft-dark: rgb(139 92 246 / 0.18);
+  --accent-text: #6d28d9;
+  --accent-text-dark: #c4b5fd;
+  --accent-ring: rgb(109 40 217 / 0.28);
+  --accent-glow: rgb(109 40 217 / 0.24);
+  --app-bg: #f6f5fa;
+  --app-bg-accent:
+    radial-gradient(920px 440px at 85% -12%, rgb(109 40 217 / 0.08), transparent 62%),
+    radial-gradient(640px 360px at 12% 100%, rgb(99 102 241 / 0.05), transparent 60%);
+  --app-surface: #ffffff;
+  --app-surface-muted: #faf9fd;
+  --app-border: #e7e4f2;
+  --glass-surface: rgb(255 255 255 / 0.78);
+  --card-shadow: 0 1px 2px rgb(15 23 42 / 0.03), 0 10px 28px -18px rgb(46 16 101 / 0.1);
+  --rail-bg: #ffffff;
+  --rail-surface: #f7f5fc;
+  --rail-glow: linear-gradient(180deg, rgb(109 40 217 / 0.05) 0%, transparent 28%);
+  --rail-border: #e7e4f2;
+  --rail-text: #3f3b52;
+  --rail-text-strong: #130f26;
+  --rail-muted: #847e9e;
+  --rail-hover: #f5f2fc;
+  --rail-active-bg: #f3efff;
+  --rail-active-text: #6d28d9;
+}
+
+html.dark[data-theme="violet"] {
+  --accent: #8b5cf6;
+  --accent-deep: #7c3aed;
+  --accent-hover: #a78bfa;
+  --accent-contrast: #ffffff;
+  --accent-glow: rgb(139 92 246 / 0.3);
+  --app-bg: #09080f;
+  --app-bg-accent:
+    radial-gradient(960px 460px at 85% -10%, rgb(139 92 246 / 0.13), transparent 62%),
+    radial-gradient(640px 380px at 8% 100%, rgb(99 102 241 / 0.07), transparent 60%);
+  --app-surface: #11101a;
+  --app-surface-muted: #171524;
+  --app-border: rgb(255 255 255 / 0.08);
+  --glass-surface: rgb(17 16 26 / 0.8);
+  --card-shadow: 0 1px 0 rgb(255 255 255 / 0.04) inset, 0 14px 32px -20px rgb(0 0 0 / 0.65);
+  --rail-bg: #0e0d16;
+  --rail-surface: #161423;
+  --rail-glow: linear-gradient(180deg, rgb(139 92 246 / 0.1) 0%, transparent 32%);
+  --rail-border: rgb(255 255 255 / 0.07);
+  --rail-text: #a5a0be;
+  --rail-text-strong: #f8f7fc;
+  --rail-muted: #6f6a8a;
+  --rail-hover: rgb(255 255 255 / 0.05);
+  --rail-active-bg: rgb(139 92 246 / 0.18);
+  --rail-active-text: #c4b5fd;
+}
+
+/* 3. Mint Slate (Modern Emerald) */
+html[data-theme="emerald"] {
+  --accent: #059669;
+  --accent-deep: #047857;
+  --accent-hover: #065f46;
+  --accent-contrast: #ffffff;
+  --accent-soft: #ecfdf5;
+  --accent-soft-dark: rgb(16 185 129 / 0.16);
+  --accent-text: #047857;
+  --accent-text-dark: #6ee7b7;
+  --accent-ring: rgb(5 150 105 / 0.28);
+  --accent-glow: rgb(5 150 105 / 0.22);
+  --app-bg: #f4f8f6;
+  --app-bg-accent:
+    radial-gradient(920px 440px at 85% -12%, rgb(5 150 105 / 0.08), transparent 62%),
+    radial-gradient(640px 360px at 12% 100%, rgb(20 184 166 / 0.05), transparent 60%);
+  --app-surface: #ffffff;
+  --app-surface-muted: #f7fbf9;
+  --app-border: #dfebe5;
+  --glass-surface: rgb(255 255 255 / 0.8);
+  --card-shadow: 0 1px 2px rgb(15 23 42 / 0.03), 0 10px 28px -18px rgb(6 78 59 / 0.1);
+  --rail-bg: #ffffff;
+  --rail-surface: #f4faf7;
+  --rail-glow: linear-gradient(180deg, rgb(5 150 105 / 0.05) 0%, transparent 28%);
+  --rail-border: #dfebe5;
+  --rail-text: #334b43;
+  --rail-text-strong: #0c1f19;
+  --rail-muted: #708d83;
+  --rail-hover: #f1f8f5;
+  --rail-active-bg: #ecfdf5;
+  --rail-active-text: #047857;
+}
+
+html.dark[data-theme="emerald"] {
+  --accent: #10b981;
+  --accent-deep: #059669;
+  --accent-hover: #34d399;
+  --accent-contrast: #022c22;
+  --accent-glow: rgb(16 185 129 / 0.28);
+  --app-bg: #070b0a;
+  --app-bg-accent:
+    radial-gradient(960px 460px at 85% -10%, rgb(16 185 129 / 0.11), transparent 62%),
+    radial-gradient(640px 380px at 8% 100%, rgb(20 184 166 / 0.06), transparent 60%);
+  --app-surface: #0e1412;
+  --app-surface-muted: #141c19;
+  --app-border: rgb(255 255 255 / 0.08);
+  --glass-surface: rgb(14 20 18 / 0.8);
+  --card-shadow: 0 1px 0 rgb(255 255 255 / 0.04) inset, 0 14px 32px -20px rgb(0 0 0 / 0.65);
+  --rail-bg: #0b100e;
+  --rail-surface: #121a17;
+  --rail-glow: linear-gradient(180deg, rgb(16 185 129 / 0.09) 0%, transparent 32%);
+  --rail-border: rgb(255 255 255 / 0.07);
+  --rail-text: #96b0a6;
+  --rail-text-strong: #f0faf6;
+  --rail-muted: #607d72;
+  --rail-hover: rgb(255 255 255 / 0.05);
+  --rail-active-bg: rgb(16 185 129 / 0.16);
+  --rail-active-text: #6ee7b7;
+}
+
+/* 4. Singo Coral (Modern Ruby Rose) */
+html[data-theme="rose"] {
+  --accent: #e11d48;
+  --accent-deep: #be123c;
+  --accent-hover: #9f1239;
+  --accent-contrast: #ffffff;
+  --accent-soft: #fff1f3;
+  --accent-soft-dark: rgb(244 63 94 / 0.18);
+  --accent-text: #be123c;
+  --accent-text-dark: #fda4af;
+  --accent-ring: rgb(225 29 72 / 0.26);
+  --accent-glow: rgb(225 29 72 / 0.22);
+  --app-bg: #f8f5f6;
+  --app-bg-accent:
+    radial-gradient(920px 440px at 85% -12%, rgb(225 29 72 / 0.07), transparent 62%),
+    radial-gradient(640px 360px at 12% 100%, rgb(244 63 94 / 0.04), transparent 60%);
+  --app-surface: #ffffff;
+  --app-surface-muted: #fcf9fa;
+  --app-border: #ece2e5;
+  --glass-surface: rgb(255 255 255 / 0.8);
+  --card-shadow: 0 1px 2px rgb(15 23 42 / 0.03), 0 10px 28px -18px rgb(136 19 55 / 0.1);
+  --rail-bg: #ffffff;
+  --rail-surface: #fbf6f7;
+  --rail-glow: linear-gradient(180deg, rgb(225 29 72 / 0.04) 0%, transparent 28%);
+  --rail-border: #ece2e5;
+  --rail-text: #4a3940;
+  --rail-text-strong: #1f1117;
+  --rail-muted: #927b84;
+  --rail-hover: #faf3f5;
+  --rail-active-bg: #fff1f3;
+  --rail-active-text: #be123c;
+}
+
+html.dark[data-theme="rose"] {
+  --accent: #f43f5e;
+  --accent-deep: #e11d48;
+  --accent-hover: #fb7185;
+  --accent-contrast: #ffffff;
+  --accent-glow: rgb(244 63 94 / 0.28);
+  --app-bg: #0c080a;
+  --app-bg-accent:
+    radial-gradient(960px 460px at 85% -10%, rgb(244 63 94 / 0.11), transparent 62%),
+    radial-gradient(640px 380px at 8% 100%, rgb(225 29 72 / 0.06), transparent 60%);
+  --app-surface: #150f12;
+  --app-surface-muted: #1c1418;
+  --app-border: rgb(255 255 255 / 0.08);
+  --glass-surface: rgb(21 15 18 / 0.8);
+  --card-shadow: 0 1px 0 rgb(255 255 255 / 0.04) inset, 0 14px 32px -20px rgb(0 0 0 / 0.65);
+  --rail-bg: #110c0e;
+  --rail-surface: #191215;
+  --rail-glow: linear-gradient(180deg, rgb(244 63 94 / 0.09) 0%, transparent 32%);
+  --rail-border: rgb(255 255 255 / 0.07);
+  --rail-text: #b89ea8;
+  --rail-text-strong: #fdf4f6;
+  --rail-muted: #826973;
+  --rail-hover: rgb(255 255 255 / 0.05);
+  --rail-active-bg: rgb(244 63 94 / 0.16);
+  --rail-active-text: #fda4af;
+}
+
+/* 5. Pure Carbon (Minimalist Monochrome) */
+html[data-theme="carbon"] {
+  --accent: #18181b;
+  --accent-deep: #09090b;
+  --accent-hover: #27272a;
+  --accent-contrast: #ffffff;
+  --accent-soft: #f4f4f5;
+  --accent-soft-dark: rgb(255 255 255 / 0.12);
+  --accent-text: #18181b;
+  --accent-text-dark: #f4f4f5;
+  --accent-ring: rgb(24 24 27 / 0.2);
+  --accent-glow: rgb(24 24 27 / 0.16);
+  --app-bg: #f6f6f7;
+  --app-bg-accent: radial-gradient(920px 420px at 85% -12%, rgb(24 24 27 / 0.04), transparent 60%);
+  --app-surface: #ffffff;
+  --app-surface-muted: #fafafa;
+  --app-border: #e4e4e7;
+  --glass-surface: rgb(255 255 255 / 0.82);
+  --card-shadow: 0 1px 2px rgb(0 0 0 / 0.03), 0 10px 28px -18px rgb(0 0 0 / 0.09);
+  --rail-bg: #ffffff;
+  --rail-surface: #f7f7f8;
+  --rail-glow: none;
+  --rail-border: #e4e4e7;
+  --rail-text: #3f3f46;
+  --rail-text-strong: #09090b;
+  --rail-muted: #71717a;
+  --rail-hover: #f4f4f5;
+  --rail-active-bg: #18181b;
+  --rail-active-text: #ffffff;
+}
+
+html.dark[data-theme="carbon"] {
+  --accent: #fafafa;
+  --accent-deep: #e4e4e7;
+  --accent-hover: #e4e4e7;
+  --accent-contrast: #09090b;
+  --accent-glow: rgb(255 255 255 / 0.18);
+  --app-bg: #09090b;
+  --app-bg-accent: radial-gradient(920px 440px at 85% -10%, rgb(255 255 255 / 0.05), transparent 60%);
+  --app-surface: #111114;
+  --app-surface-muted: #17171c;
+  --app-border: rgb(255 255 255 / 0.08);
+  --glass-surface: rgb(17 17 20 / 0.82);
+  --card-shadow: 0 1px 0 rgb(255 255 255 / 0.05) inset, 0 14px 32px -20px rgb(0 0 0 / 0.7);
+  --rail-bg: #0c0c0f;
+  --rail-surface: #15151a;
+  --rail-glow: none;
+  --rail-border: rgb(255 255 255 / 0.07);
+  --rail-text: #a1a1aa;
+  --rail-text-strong: #fafafa;
+  --rail-muted: #71717a;
+  --rail-hover: rgb(255 255 255 / 0.06);
+  --rail-active-bg: rgb(255 255 255 / 0.11);
+  --rail-active-text: #ffffff;
+}
+
+@layer base {
+  html,
+  body {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    background-color: var(--app-bg);
+    background-image: var(--app-bg-accent);
+    background-attachment: fixed;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  html.dark body {
+    letter-spacing: 0.005em;
+  }
+
+  h1,
+  h2,
+  .font-display {
+    font-family: var(--font-display);
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Modern ultra-subtle micro-dot canvas accent for hero banner */
+.erp-blueprint-grid {
+  background-image: radial-gradient(rgb(148 163 184 / 0.2) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+html.dark .erp-blueprint-grid {
+  background-image: radial-gradient(rgb(255 255 255 / 0.07) 1px, transparent 1px);
+}
+
+/* Modern floating adaptive sidebar shell */
+.erp-rail-shell {
+  background-color: var(--rail-bg);
+  background-image: var(--rail-glow);
+  box-shadow: var(--card-shadow);
+}
+
+/* Modern soft card elevation */
+.erp-modern-card {
+  box-shadow: var(--card-shadow);
+}
+
+/* Refined scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgb(148 163 184 / 0.28);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgb(100 116 139 / 0.52);
+}
+
+/* ============================================================================
+   Singo ERP Kinetic Motion System
+   Compositor-only (transform, opacity, filter) · Spring Deceleration Curves
+   ============================================================================ */
+
+@keyframes erpRouteEnter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 16px, 0) scale(0.99);
+    filter: blur(3px);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: blur(0);
+  }
+}
+
+@keyframes erpStaggerIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.988);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes erpPanelReveal {
+  0% {
+    opacity: 0;
+    transform: translate3d(8px, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes erpModalPop {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 20px, 0) scale(0.95);
+    filter: blur(3px);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: blur(0);
+  }
+}
+
+@keyframes erpSheetEnter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.988);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes erpNotifSlideIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(28px, 6px, 0) scale(0.96);
+    filter: blur(2px);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: blur(0);
+  }
+}
+
+@keyframes erpNotifPopover {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.95);
+    filter: blur(2px);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: blur(0);
+  }
+}
+
+@keyframes erpNotifTimer {
+  0% {
+    transform: scaleX(1);
+  }
+  100% {
+    transform: scaleX(0);
+  }
+}
+
+@keyframes erpDrawerEnter {
+  0% {
+    opacity: 0;
+    transform: translate3d(-28px, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes erpBackdropEnter {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes erpAuthForm {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 22px, 0) scale(0.965);
+    filter: blur(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: blur(0);
+  }
+}
+
+@keyframes erpBarGrow {
+  0% {
+    transform: scaleX(0);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes erpHeroZoom {
+  0% {
+    opacity: 0.75;
+    transform: scale(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.erp-hero-zoom {
+  animation: erpHeroZoom 1050ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.erp-route-enter {
+  animation: erpRouteEnter 340ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.erp-stagger-1 {
+  animation: erpStaggerIn 360ms cubic-bezier(0.16, 1, 0.3, 1) 20ms both;
+}
+
+.erp-stagger-2 {
+  animation: erpStaggerIn 360ms cubic-bezier(0.16, 1, 0.3, 1) 60ms both;
+}
+
+.erp-stagger-3 {
+  animation: erpStaggerIn 360ms cubic-bezier(0.16, 1, 0.3, 1) 100ms both;
+}
+
+.erp-stagger-4 {
+  animation: erpStaggerIn 360ms cubic-bezier(0.16, 1, 0.3, 1) 140ms both;
+}
+
+.erp-stagger-5 {
+  animation: erpStaggerIn 380ms cubic-bezier(0.16, 1, 0.3, 1) 180ms both;
+}
+
+.erp-stagger-6 {
+  animation: erpStaggerIn 380ms cubic-bezier(0.16, 1, 0.3, 1) 220ms both;
+}
+
+.erp-panel-reveal {
+  animation: erpPanelReveal 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.erp-modal-enter {
+  animation: erpModalPop 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.erp-sheet-enter {
+  animation: erpSheetEnter 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.erp-toast-enter,
+.erp-notif-enter {
+  animation: erpNotifSlideIn 300ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.erp-notif-popover {
+  transform-origin: bottom right;
+  animation: erpNotifPopover 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.erp-notif-timer {
+  transform-origin: left center;
+  animation: erpNotifTimer var(--notif-duration, 4500ms) linear forwards;
+}
+
+.erp-drawer-enter {
+  animation: erpDrawerEnter 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.erp-backdrop-enter {
+  animation: erpBackdropEnter 180ms ease-out both;
+}
+
+.erp-auth-form {
+  animation: erpAuthForm 420ms cubic-bezier(0.16, 1, 0.3, 1) 30ms both;
+}
+
+.erp-bar-fill {
+  transform-origin: left center;
+  animation: erpBarGrow 540ms cubic-bezier(0.16, 1, 0.3, 1) 100ms both;
+}
+
+.erp-interactive-card {
+  transition:
+    transform 190ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 180ms ease,
+    background-color 180ms ease,
+    box-shadow 220ms ease;
+}
+
+.erp-interactive-card:hover {
+  transform: translate3d(0, -3px, 0);
+  border-color: var(--accent-ring);
+  box-shadow: 0 16px 34px -20px var(--accent-glow), 0 4px 12px -4px rgb(15 23 42 / 0.08);
+}
+
+.erp-interactive-card:active {
+  transform: translate3d(0, -1px, 0) scale(0.992);
+}
+
+.erp-row-hover {
+  transition:
+    background-color 150ms ease,
+    transform 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.erp-row-hover:hover {
+  transform: translate3d(2px, 0, 0);
+}
+
+/* Smooth cross-fade fallback when toggling Light / Dark or Palette theme */
+html.theme-transitioning,
+html.theme-transitioning *,
+html.theme-transitioning *::before,
+html.theme-transitioning *::after {
+  transition-property: background-color, border-color, color, fill, stroke, box-shadow !important;
+  transition-duration: 380ms !important;
+  transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1) !important;
+}
+
+/* Progressive View Transitions radial iris reveal */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-old(root) {
+  z-index: 1;
+}
+
+::view-transition-new(root) {
+  z-index: 9999;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .erp-hero-zoom,
+  .erp-route-enter,
+  .erp-stagger-1,
+  .erp-stagger-2,
+  .erp-stagger-3,
+  .erp-stagger-4,
+  .erp-stagger-5,
+  .erp-stagger-6,
+  .erp-panel-reveal,
+  .erp-modal-enter,
+  .erp-sheet-enter,
+  .erp-toast-enter,
+  .erp-notif-enter,
+  .erp-notif-popover,
+  .erp-notif-timer,
+  .erp-drawer-enter,
+  .erp-backdrop-enter,
+  .erp-auth-form,
+  .erp-bar-fill {
+    animation: none !important;
+  }
+
+  .erp-interactive-card:hover,
+  .erp-interactive-card:active,
+  .erp-row-hover:hover {
+    transform: none !important;
+    box-shadow: none !important;
+  }
+
+  html.theme-transitioning,
+  html.theme-transitioning *,
+  html.theme-transitioning *::before,
+  html.theme-transitioning *::after {
+    transition-duration: 0ms !important;
+  }
+
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation: none !important;
+  }
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 0;
+  }
+
+  body {
+    background: #ffffff !important;
+    background-image: none !important;
+    color: #000000 !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .erp-route-enter,
+  .erp-sheet-enter,
+  .erp-modal-enter,
+  .erp-stagger-1,
+  .erp-stagger-2,
+  .erp-stagger-3,
+  .erp-stagger-4 {
+    animation: none !important;
+    transform: none !important;
+    filter: none !important;
+  }
+
+  .print-letterhead-sheet {
+    box-shadow: none !important;
+    border: none !important;
+    margin: 0 !important;
+    width: 210mm !important;
+    max-width: none !important;
+    max-height: none !important;
+    min-height: 297mm !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  .print-letterhead-pinned .print-pinned-header {
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    right: 0 !important;
+    padding: 12mm 16mm 2mm 16mm !important;
+    background: #ffffff !important;
+    z-index: 50 !important;
+  }
+
+  .print-letterhead-pinned .print-pinned-footer {
+    position: fixed !important;
+    bottom: 0 !important;
+    left: 0 !important;
+    right: 0 !important;
+    padding: 2mm 16mm 10mm 16mm !important;
+    background: #ffffff !important;
+    z-index: 50 !important;
+  }
+
+  .print-letterhead-pinned .print-pinned-scroll {
+    overflow: visible !important;
+    padding: 0 16mm !important;
+  }
+}

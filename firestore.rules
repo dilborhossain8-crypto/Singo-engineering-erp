@@ -1,0 +1,2040 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Core Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptionalId(data, key) {
+      return !(key in data) || (data[key] is string && data[key].size() >= 1 && data[key].size() <= 128 && data[key].matches('^[a-zA-Z0-9_\\-]+$'));
+    }
+
+    function isOptionalNumber(data, key) {
+      return !(key in data) || (data[key] is number);
+    }
+
+    function isOptionalBool(data, key) {
+      return !(key in data) || (data[key] is bool);
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email == 'dilborhossain8@gmail.com';
+    }
+
+    function isSuperAdmin() {
+      return isBootstrappedAdmin();
+    }
+
+    function isLetterApproval(data) {
+      return (('sourceCollection' in data) && data.sourceCollection == 'letters')
+        || data.docType in ['Official Letter', 'Board Resolution', 'Custom Document'];
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerified() && (
+          exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+          (
+            exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' &&
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'Director'
+          )
+        )
+      );
+    }
+
+    // Dedicated Head Office Approver role
+    function isHeadOfficeApprover() {
+      return isVerified() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'Head Office Approver';
+    }
+
+    // Head Office (Directors / Admins / Head Office Approvers) & Dilbor Hossain (Super Admin)
+    function isHoOrDilbor() {
+      return isAdmin() || isHeadOfficeApprover();
+    }
+
+    // Accountant / Finance & Accounts role authorized for GST bill creation & e-sign/seal
+    function isAccountant() {
+      return isAdmin() || (
+        isVerified() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['Accountant', 'Finance / Accounts']
+      );
+    }
+
+    function isOwner(uid) {
+      return isVerified() && request.auth.uid == uid;
+    }
+
+    function isWorkspaceMember(wsId) {
+      return isVerified() && (
+        isAdmin() || (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.workspaceId == wsId
+        )
+      );
+    }
+
+    function isCheckerRole() {
+      return isAdmin() || (
+        isVerified() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['Director', 'Head Office Approver', 'Accountant', 'Project Manager', 'Billing Engineer', 'Procurement Manager', 'Finance / Accounts', 'Auditor']
+      );
+    }
+
+    // --- Validation Blueprints (no existing()/diff() inside helpers) ---
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'workspaceId', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'department', 'workspaceId', 'companyId', 'status', 'passwordResetRequestedAt', 'passwordResetBy', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 180
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.role in ['Director', 'Head Office Approver', 'Accountant', 'Project Manager', 'Site Engineer', 'Billing Engineer', 'Procurement Manager', 'Finance / Accounts', 'Storekeeper', 'Auditor', 'Vendor Portal', 'Viewer']
+        && isOptionalString(data, 'department', 80)
+        && data.workspaceId is string && data.workspaceId.size() >= 1 && data.workspaceId.size() <= 64 && data.workspaceId.matches('^[a-zA-Z0-9_\\-]+$')
+        && isOptionalString(data, 'companyId', 64)
+        && data.status in ['active', 'pending', 'suspended']
+        && isOptionalString(data, 'passwordResetRequestedAt', 40)
+        && isOptionalString(data, 'passwordResetBy', 120)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSiteExpense(data) {
+      return data.keys().hasAll(['ownerId', 'workspaceId', 'voucherNo', 'expenseDate', 'projectId', 'projectCode', 'projectName', 'sector', 'category', 'payeeName', 'description', 'baseAmount', 'gstAmount', 'totalAmount', 'paymentStatus', 'hoStatus', 'createdByName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'workspaceId', 'voucherNo', 'expenseDate', 'projectId', 'projectCode', 'projectName', 'workOrderRef', 'sector', 'category', 'payeeName', 'description', 'billOrInvoiceNo', 'baseAmount', 'gstAmount', 'totalAmount', 'paymentStatus', 'paymentMode', 'paymentRefNo', 'receiptFileName', 'receiptMimeType', 'receiptLocalKey', 'receiptUrl', 'hoStatus', 'createdByName', 'notes', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.workspaceId is string && data.workspaceId.size() >= 1 && data.workspaceId.size() <= 64 && data.workspaceId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.voucherNo is string && data.voucherNo.size() >= 1 && data.voucherNo.size() <= 64
+        && data.expenseDate is string && data.expenseDate.size() >= 4 && data.expenseDate.size() <= 20
+        && data.projectId is string && data.projectId.size() >= 1 && data.projectId.size() <= 128 && data.projectId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.projectCode is string && data.projectCode.size() >= 1 && data.projectCode.size() <= 40
+        && data.projectName is string && data.projectName.size() >= 1 && data.projectName.size() <= 180
+        && isOptionalString(data, 'workOrderRef', 80)
+        && data.sector in ['GOV', 'PRIVATE']
+        && data.category in ['Labor & Muster Roll', 'Local Material', 'Fuel & HSD', 'Machinery Hire', 'Site Camp & Utilities', 'Freight & Transport', 'Petty Subcontract', 'Statutory & Permits', 'Site Staff & Misc']
+        && data.payeeName is string && data.payeeName.size() >= 1 && data.payeeName.size() <= 140
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 240
+        && isOptionalString(data, 'billOrInvoiceNo', 64)
+        && data.baseAmount is number && data.baseAmount >= 0
+        && data.gstAmount is number && data.gstAmount >= 0
+        && data.totalAmount is number && data.totalAmount >= 0
+        && data.paymentStatus in ['Paid', 'Pending', 'Partially Paid']
+        && (!('paymentMode' in data) || data.paymentMode in ['NEFT/RTGS', 'UPI', 'Cheque', 'Cash', 'Card', 'Bank Transfer'])
+        && isOptionalString(data, 'paymentRefNo', 80)
+        && isOptionalString(data, 'receiptFileName', 200)
+        && isOptionalString(data, 'receiptMimeType', 100)
+        && isOptionalId(data, 'receiptLocalKey')
+        && isOptionalString(data, 'receiptUrl', 500)
+        && data.hoStatus in ['Pending', 'Approved', 'Rejected']
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120
+        && isOptionalString(data, 'notes', 600)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFixedAsset(data) {
+      return data.keys().hasAll(['ownerId', 'workspaceId', 'assetCode', 'assetCategory', 'assetName', 'location', 'purchaseDate', 'purchaseCost', 'stampAndRegCost', 'totalAcquisitionCost', 'currentMarketValue', 'depreciationRatePa', 'ownershipStatus', 'hoStatus', 'createdByName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'workspaceId', 'assetCode', 'assetCategory', 'assetName', 'companyCode', 'projectId', 'projectCode', 'location', 'registrationNo', 'plotOrKhataNo', 'areaQuantity', 'areaUnit', 'sellerOrVendor', 'purchaseDate', 'purchaseCost', 'stampAndRegCost', 'totalAcquisitionCost', 'currentMarketValue', 'depreciationRatePa', 'ownershipStatus', 'mortgageOrLoanRef', 'insurancePolicyNo', 'insuranceExpiry', 'deedFileName', 'deedMimeType', 'deedLocalKey', 'deedUrl', 'hoStatus', 'createdByName', 'notes', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.workspaceId is string && data.workspaceId.size() >= 1 && data.workspaceId.size() <= 64 && data.workspaceId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.assetCode is string && data.assetCode.size() >= 1 && data.assetCode.size() <= 48
+        && data.assetCategory in ['Land', 'Building', 'Land & Building', 'Plant & Machinery', 'Heavy Vehicle', 'Site Camp / Shed', 'Office & IT Equipment', 'Furniture & Fixtures']
+        && data.assetName is string && data.assetName.size() >= 1 && data.assetName.size() <= 180
+        && isOptionalString(data, 'companyCode', 40)
+        && isOptionalId(data, 'projectId')
+        && isOptionalString(data, 'projectCode', 40)
+        && data.location is string && data.location.size() >= 1 && data.location.size() <= 240
+        && isOptionalString(data, 'registrationNo', 100)
+        && isOptionalString(data, 'plotOrKhataNo', 100)
+        && (!('areaQuantity' in data) || (data.areaQuantity is number && data.areaQuantity >= 0))
+        && (!('areaUnit' in data) || data.areaUnit in ['Sq.Ft', 'Sq.M', 'Bigha', 'Katha', 'Acre', 'Hectare', 'Nos'])
+        && isOptionalString(data, 'sellerOrVendor', 140)
+        && data.purchaseDate is string && data.purchaseDate.size() >= 4 && data.purchaseDate.size() <= 20
+        && data.purchaseCost is number && data.purchaseCost >= 0
+        && data.stampAndRegCost is number && data.stampAndRegCost >= 0
+        && data.totalAcquisitionCost is number && data.totalAcquisitionCost >= 0
+        && data.currentMarketValue is number && data.currentMarketValue >= 0
+        && data.depreciationRatePa is number && data.depreciationRatePa >= 0 && data.depreciationRatePa <= 100
+        && data.ownershipStatus in ['Owned', 'Mortgaged / Pledged', 'Leased', 'Under Construction', 'Disposed']
+        && isOptionalString(data, 'mortgageOrLoanRef', 120)
+        && isOptionalString(data, 'insurancePolicyNo', 80)
+        && isOptionalString(data, 'insuranceExpiry', 20)
+        && isOptionalString(data, 'deedFileName', 200)
+        && isOptionalString(data, 'deedMimeType', 100)
+        && isOptionalId(data, 'deedLocalKey')
+        && isOptionalString(data, 'deedUrl', 500)
+        && data.hoStatus in ['Pending', 'Approved', 'Rejected']
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120
+        && isOptionalString(data, 'notes', 600)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserSignatory(data) {
+      return data.keys().hasAll(['userId', 'workspaceId', 'signatoryName', 'signatoryDesignation', 'signatureMode', 'sealMode', 'signingEnabled', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'workspaceId', 'signatoryName', 'signatoryDesignation', 'signatoryDin', 'signatureMode', 'signatureDataUrl', 'sealMode', 'sealDataUrl', 'signingEnabled', 'updatedBy', 'createdAt', 'updatedAt'])
+        && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 && data.userId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.workspaceId is string && data.workspaceId.size() >= 1 && data.workspaceId.size() <= 64 && data.workspaceId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.signatoryName is string && data.signatoryName.size() >= 1 && data.signatoryName.size() <= 120
+        && data.signatoryDesignation is string && data.signatoryDesignation.size() >= 1 && data.signatoryDesignation.size() <= 120
+        && isOptionalString(data, 'signatoryDin', 40)
+        && data.signatureMode in ['uploaded', 'esigned', 'script', 'none']
+        && isOptionalString(data, 'signatureDataUrl', 120000)
+        && data.sealMode in ['default', 'uploaded', 'none']
+        && isOptionalString(data, 'sealDataUrl', 120000)
+        && data.signingEnabled is bool
+        && isOptionalString(data, 'updatedBy', 120)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDocumentStoreRecord(data) {
+      return data.keys().hasAll(['ownerId', 'workspaceId', 'vaultType', 'category', 'docNo', 'title', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'workspaceId', 'vaultType', 'financialYear', 'workOrderRef', 'projectCode', 'enlistmentDepartment', 'enlistmentClass', 'tenderingLimit', 'category', 'docNo', 'title', 'issuingAuthority', 'issueDate', 'expiryDate', 'alertDaysBefore', 'fileName', 'fileMimeType', 'fileSizeBytes', 'fileUrl', 'localFileKey', 'uploadedByName', 'notes', 'status', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.workspaceId is string && data.workspaceId.size() >= 1 && data.workspaceId.size() <= 64 && data.workspaceId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.vaultType in ['Financial Year', 'Work Order', 'Enlistment']
+        && isOptionalString(data, 'financialYear', 20)
+        && isOptionalString(data, 'workOrderRef', 80)
+        && isOptionalString(data, 'projectCode', 40)
+        && isOptionalString(data, 'enlistmentDepartment', 140)
+        && isOptionalString(data, 'enlistmentClass', 80)
+        && (!('tenderingLimit' in data) || (data.tenderingLimit is number && data.tenderingLimit >= 0))
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 80
+        && data.docNo is string && data.docNo.size() >= 1 && data.docNo.size() <= 80
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && isOptionalString(data, 'issuingAuthority', 160)
+        && isOptionalString(data, 'issueDate', 20)
+        && isOptionalString(data, 'expiryDate', 20)
+        && (!('alertDaysBefore' in data) || (data.alertDaysBefore is number && data.alertDaysBefore >= 0 && data.alertDaysBefore <= 365))
+        && isOptionalString(data, 'fileName', 200)
+        && isOptionalString(data, 'fileMimeType', 100)
+        && (!('fileSizeBytes' in data) || (data.fileSizeBytes is number && data.fileSizeBytes >= 0))
+        && isOptionalString(data, 'fileUrl', 500)
+        && isOptionalId(data, 'localFileKey')
+        && isOptionalString(data, 'uploadedByName', 120)
+        && isOptionalString(data, 'notes', 600)
+        && data.status in ['Active', 'Expiring Soon', 'Expired', 'Renewed', 'Archived']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCompany(data) {
+      return data.keys().hasAll(['ownerId', 'workspaceId', 'code', 'name', 'entityType', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'workspaceId', 'code', 'name', 'entityType', 'gstin', 'pan', 'sharePercent', 'leadPartner', 'status', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.workspaceId is string && data.workspaceId.size() >= 1 && data.workspaceId.size() <= 64 && data.workspaceId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.code is string && data.code.size() >= 1 && data.code.size() <= 32 && data.code.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.entityType in ['Parent', 'Sister Concern', 'Joint Venture', 'Consortium', 'Division']
+        && isOptionalString(data, 'gstin', 20)
+        && isOptionalString(data, 'pan', 16)
+        && isOptionalNumber(data, 'sharePercent')
+        && isOptionalString(data, 'leadPartner', 120)
+        && data.status in ['active', 'inactive']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMasterItem(data) {
+      return data.keys().hasAll(['ownerId', 'workspaceId', 'category', 'code', 'name', 'unit', 'standardRate', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'workspaceId', 'category', 'code', 'name', 'hsnOrRef', 'unit', 'standardRate', 'gstRate', 'sector', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.workspaceId is string && data.workspaceId.size() >= 1 && data.workspaceId.size() <= 64 && data.workspaceId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.category in ['Material', 'Labor Trade', 'Equipment', 'SOR/DSR']
+        && data.code is string && data.code.size() >= 1 && data.code.size() <= 40
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && isOptionalString(data, 'hsnOrRef', 40)
+        && data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 24
+        && data.standardRate is number && data.standardRate >= 0
+        && isOptionalNumber(data, 'gstRate')
+        && (!('sector' in data) || data.sector in ['BOTH', 'GOV', 'PRIVATE'])
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTender(data) {
+      return data.keys().hasAll(['ownerId', 'workspaceId', 'tenderNo', 'title', 'portal', 'sector', 'estimatedValue', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'workspaceId', 'tenderNo', 'title', 'portal', 'sector', 'authority', 'dueDate', 'estimatedValue', 'emdAmount', 'bgType', 'bgExpiry', 'overheadPercent', 'profitPercent', 'jvPartner', 'jvSharePercent', 'status', 'hoStatus', 'notes', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.workspaceId is string && data.workspaceId.size() >= 1 && data.workspaceId.size() <= 64 && data.workspaceId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.tenderNo is string && data.tenderNo.size() >= 1 && data.tenderNo.size() <= 64
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.portal in ['GeM', 'CPPP', 'State e-Proc', 'Private RFP']
+        && data.sector in ['GOV', 'PRIVATE']
+        && isOptionalString(data, 'authority', 140)
+        && isOptionalString(data, 'dueDate', 20)
+        && data.estimatedValue is number && data.estimatedValue >= 0
+        && isOptionalNumber(data, 'emdAmount')
+        && (!('bgType' in data) || data.bgType in ['None', 'Bid Security', 'Performance BG', 'APS', 'Advance BG', 'Retention BG'])
+        && isOptionalString(data, 'bgExpiry', 20)
+        && isOptionalNumber(data, 'overheadPercent')
+        && isOptionalNumber(data, 'profitPercent')
+        && isOptionalString(data, 'jvPartner', 120)
+        && isOptionalNumber(data, 'jvSharePercent')
+        && data.status in ['Tracking', 'Pre-Bid', 'Submitted', 'Won', 'Lost', 'Archived']
+        && (!('hoStatus' in data) || data.hoStatus in ['Pending', 'Approved', 'Rejected'])
+        && isOptionalString(data, 'notes', 600)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProject(data) {
+      return data.keys().hasAll(['ownerId', 'workspaceId', 'projectCode', 'name', 'client', 'sector', 'contractValue', 'progressPercent', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'workspaceId', 'projectCode', 'name', 'client', 'sector', 'departmentType', 'companyCode', 'contractValue', 'budgetCost', 'committedCost', 'actualCost', 'progressPercent', 'startDate', 'endDate', 'ldClause', 'escalationRule', 'loaRef', 'dlpMonths', 'retentionPercent', 'status', 'hoStatus', 'location', 'dprFileName', 'dprFileMimeType', 'dprLocalFileKey', 'dprFileUrl', 'dprUploadedAt', 'boqRevisionNo', 'boqLastRevisedAt', 'boqRevisionRef', 'boqRevisionNotes', 'originalBoqValue', 'revisedBoqValue', 'boqItemCount', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.workspaceId is string && data.workspaceId.size() >= 1 && data.workspaceId.size() <= 64 && data.workspaceId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.projectCode is string && data.projectCode.size() >= 1 && data.projectCode.size() <= 40
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 180
+        && data.client is string && data.client.size() >= 1 && data.client.size() <= 140
+        && data.sector in ['GOV', 'PRIVATE']
+        && isOptionalString(data, 'departmentType', 60)
+        && isOptionalString(data, 'companyCode', 32)
+        && data.contractValue is number && data.contractValue >= 0
+        && isOptionalNumber(data, 'budgetCost')
+        && isOptionalNumber(data, 'committedCost')
+        && isOptionalNumber(data, 'actualCost')
+        && data.progressPercent is number && data.progressPercent >= 0 && data.progressPercent <= 100
+        && isOptionalString(data, 'startDate', 20)
+        && isOptionalString(data, 'endDate', 20)
+        && isOptionalString(data, 'ldClause', 160)
+        && isOptionalString(data, 'escalationRule', 160)
+        && isOptionalString(data, 'loaRef', 80)
+        && isOptionalNumber(data, 'dlpMonths')
+        && isOptionalNumber(data, 'retentionPercent')
+        && data.status in ['Planning', 'Active', 'DLP', 'Handed Over', 'Closed']
+        && (!('hoStatus' in data) || data.hoStatus in ['Pending', 'Approved', 'Rejected'])
+        && isOptionalString(data, 'location', 120)
+        && isOptionalString(data, 'dprFileName', 200)
+        && isOptionalString(data, 'dprFileMimeType', 100)
+        && isOptionalId(data, 'dprLocalFileKey')
+        && isOptionalString(data, 'dprFileUrl', 500)
+        && isOptionalString(data, 'dprUploadedAt', 30)
+        && (!('boqRevisionNo' in data) || (data.boqRevisionNo is number && data.boqRevisionNo >= 0))
+        && isOptionalString(data, 'boqLastRevisedAt', 30)
+        && isOptionalString(data, 'boqRevisionRef', 80)
+        && isOptionalString(data, 'boqRevisionNotes', 400)
+        && (!('originalBoqValue' in data) || (data.originalBoqValue is number && data.originalBoqValue >= 0))
+        && (!('revisedBoqValue' in data) || (data.revisedBoqValue is number && data.revisedBoqValue >= 0))
+        && (!('boqItemCount' in data) || (data.boqItemCount is number && data.boqItemCount >= 0))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOperation(data) {
+      return data.keys().hasAll(['ownerId', 'workspaceId', 'module', 'subType', 'refNo', 'title', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'workspaceId', 'module', 'subType', 'refNo', 'projectCode', 'sector', 'title', 'partyName', 'date', 'amount', 'quantity', 'unit', 'status', 'notes', 'metrics', 'paymentRefNo', 'paymentMode', 'paymentReceiptName', 'paymentReceiptMimeType', 'paymentReceiptLocalKey', 'paymentReceiptUrl', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.workspaceId is string && data.workspaceId.size() >= 1 && data.workspaceId.size() <= 64 && data.workspaceId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.module in ['contract', 'planning', 'procurement', 'inventory', 'fleet', 'payroll', 'billing', 'qaqc', 'finance', 'dlp']
+        && data.subType is string && data.subType.size() >= 1 && data.subType.size() <= 60
+        && data.refNo is string && data.refNo.size() >= 1 && data.refNo.size() <= 64
+        && isOptionalString(data, 'projectCode', 40)
+        && (!('sector' in data) || data.sector in ['GOV', 'PRIVATE', 'BOTH'])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && isOptionalString(data, 'partyName', 140)
+        && isOptionalString(data, 'date', 20)
+        && isOptionalNumber(data, 'amount')
+        && isOptionalNumber(data, 'quantity')
+        && isOptionalString(data, 'unit', 24)
+        && data.status in ['Draft', 'Pending', 'Verified', 'Approved', 'Rejected', 'Completed', 'Flagged']
+        && isOptionalString(data, 'notes', 600)
+        && (!('metrics' in data) || (data.metrics is map && data.metrics.size() <= 20))
+        && isOptionalString(data, 'paymentRefNo', 80)
+        && (!('paymentMode' in data) || data.paymentMode in ['NEFT/RTGS', 'UPI', 'Cheque', 'Cash', 'Card', 'Bank Transfer'])
+        && isOptionalString(data, 'paymentReceiptName', 200)
+        && isOptionalString(data, 'paymentReceiptMimeType', 100)
+        && isOptionalId(data, 'paymentReceiptLocalKey')
+        && isOptionalString(data, 'paymentReceiptUrl', 500)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidApproval(data) {
+      return data.keys().hasAll(['ownerId', 'workspaceId', 'docType', 'refNo', 'title', 'amount', 'makerName', 'requiredRole', 'stage', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'workspaceId', 'docType', 'refNo', 'projectCode', 'title', 'amount', 'makerName', 'requiredRole', 'stage', 'checkerNotes', 'sourceCollection', 'sourceId', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.workspaceId is string && data.workspaceId.size() >= 1 && data.workspaceId.size() <= 64 && data.workspaceId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.docType in ['Indent', 'Purchase Order', 'Work Order', 'RA Bill', 'Petty Cash', 'Variation Order', 'Tender', 'Contract', 'DPR', 'Inventory', 'Fleet', 'Payroll', 'QA/QC', 'Finance', 'DLP', 'Official Letter', 'Board Resolution', 'Custom Document', 'Company', 'Master Item', 'Vendor Onboarding', 'Subcontract WO', 'Vendor RA Bill', 'Sales Entry', 'GST Bill', 'Site Expense', 'Fixed Asset']
+        && data.refNo is string && data.refNo.size() >= 1 && data.refNo.size() <= 64
+        && isOptionalString(data, 'projectCode', 40)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
+        && data.amount is number && data.amount >= 0
+        && data.makerName is string && data.makerName.size() >= 1 && data.makerName.size() <= 120
+        && data.requiredRole in ['Head Office Approver', 'Director', 'Accountant', 'Project Manager', 'Billing Engineer', 'Auditor']
+        && data.stage in ['Maker', 'Checker', 'Approved', 'Rejected']
+        && isOptionalString(data, 'checkerNotes', 400)
+        && (!('sourceCollection' in data) || data.sourceCollection in ['tenders', 'projects', 'operations', 'letters', 'companies', 'masterItems', 'vendors', 'vendorWorkOrders', 'vendorBills', 'salesEntries', 'gstBills', 'woRaBills', 'siteExpenses', 'fixedAssets'])
+        && (!('sourceId' in data) || (data.sourceId is string && data.sourceId.size() >= 1 && data.sourceId.size() <= 128 && data.sourceId.matches('^[a-zA-Z0-9_\\-]+$')))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLetter(data) {
+      return data.keys().hasAll(['ownerId', 'workspaceId', 'refNo', 'letterDate', 'category', 'recipientOrg', 'subject', 'body', 'signatoryName', 'signatoryDesignation', 'sealApplied', 'hoStatus', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'workspaceId', 'refNo', 'letterDate', 'documentKind', 'category', 'projectCode', 'financialYear', 'workOrderRef', 'createdByName', 'signatoryUserId', 'jointSignatoryUserId', 'meetingDate', 'meetingTime', 'meetingVenue', 'customTitle', 'fontFamily', 'bodyAlign', 'fontSize', 'showRefDate', 'showRecipientBlock', 'showSubjectBlock', 'pinHeaderFooter', 'customHeaderName', 'customHeaderAddress', 'customHeaderContact', 'customFooterCin', 'customFooterAddress', 'recipientName', 'recipientOrg', 'recipientAddress', 'subject', 'referenceLine', 'salutation', 'body', 'closing', 'signatoryName', 'signatoryDesignation', 'signatoryDin', 'signatureStyle', 'signatureText', 'esignedDate', 'jointSignEnabled', 'jointSignatoryName', 'jointSignatoryDesignation', 'jointSignatoryDin', 'jointSignatureStyle', 'jointSignatureText', 'jointEsignedDate', 'sealApplied', 'sealStyle', 'qrEnabled', 'qrCustomPayload', 'aiGenerated', 'hoStatus', 'hoApprovedBy', 'hoNotes', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.workspaceId is string && data.workspaceId.size() >= 1 && data.workspaceId.size() <= 64 && data.workspaceId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.refNo is string && data.refNo.size() >= 1 && data.refNo.size() <= 80
+        && data.letterDate is string && data.letterDate.size() >= 1 && data.letterDate.size() <= 20
+        && (!('documentKind' in data) || data.documentKind in ['Official Letter', 'Board Resolution', 'Custom Document'])
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 60
+        && isOptionalString(data, 'projectCode', 40)
+        && isOptionalString(data, 'financialYear', 20)
+        && isOptionalString(data, 'workOrderRef', 80)
+        && isOptionalString(data, 'createdByName', 120)
+        && isOptionalId(data, 'signatoryUserId')
+        && isOptionalId(data, 'jointSignatoryUserId')
+        && isOptionalString(data, 'meetingDate', 20)
+        && isOptionalString(data, 'meetingTime', 30)
+        && isOptionalString(data, 'meetingVenue', 260)
+        && isOptionalString(data, 'customTitle', 160)
+        && (!('fontFamily' in data) || data.fontFamily in ['serif', 'sans', 'mono'])
+        && (!('bodyAlign' in data) || data.bodyAlign in ['justify', 'left', 'center'])
+        && (!('fontSize' in data) || data.fontSize in ['compact', 'standard', 'large'])
+        && isOptionalBool(data, 'showRefDate')
+        && isOptionalBool(data, 'showRecipientBlock')
+        && isOptionalBool(data, 'showSubjectBlock')
+        && isOptionalBool(data, 'pinHeaderFooter')
+        && isOptionalString(data, 'customHeaderName', 140)
+        && isOptionalString(data, 'customHeaderAddress', 300)
+        && isOptionalString(data, 'customHeaderContact', 200)
+        && isOptionalString(data, 'customFooterCin', 80)
+        && isOptionalString(data, 'customFooterAddress', 260)
+        && isOptionalString(data, 'recipientName', 160)
+        && data.recipientOrg is string && data.recipientOrg.size() >= 1 && data.recipientOrg.size() <= 200
+        && isOptionalString(data, 'recipientAddress', 300)
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 240
+        && isOptionalString(data, 'referenceLine', 240)
+        && isOptionalString(data, 'salutation', 80)
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 8000
+        && isOptionalString(data, 'closing', 120)
+        && data.signatoryName is string && data.signatoryName.size() >= 1 && data.signatoryName.size() <= 120
+        && data.signatoryDesignation is string && data.signatoryDesignation.size() >= 1 && data.signatoryDesignation.size() <= 120
+        && isOptionalString(data, 'signatoryDin', 40)
+        && (!('signatureStyle' in data) || data.signatureStyle in ['none', 'script', 'drawn', 'uploaded', 'esigned'])
+        && isOptionalString(data, 'signatureText', 120)
+        && isOptionalString(data, 'esignedDate', 20)
+        && isOptionalBool(data, 'jointSignEnabled')
+        && isOptionalString(data, 'jointSignatoryName', 120)
+        && isOptionalString(data, 'jointSignatoryDesignation', 120)
+        && isOptionalString(data, 'jointSignatoryDin', 40)
+        && (!('jointSignatureStyle' in data) || data.jointSignatureStyle in ['none', 'script', 'drawn', 'uploaded', 'esigned'])
+        && isOptionalString(data, 'jointSignatureText', 120)
+        && isOptionalString(data, 'jointEsignedDate', 20)
+        && data.sealApplied is bool
+        && (!('sealStyle' in data) || data.sealStyle in ['default', 'uploaded'])
+        && isOptionalBool(data, 'qrEnabled')
+        && isOptionalString(data, 'qrCustomPayload', 300)
+        && isOptionalBool(data, 'aiGenerated')
+        && data.hoStatus in ['Pending', 'Approved', 'Rejected']
+        && isOptionalString(data, 'hoApprovedBy', 120)
+        && isOptionalString(data, 'hoNotes', 400)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVendor(data) {
+      return data.keys().hasAll(['ownerId', 'workspaceId', 'vendorCode', 'name', 'category', 'onboardingStage', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'workspaceId', 'vendorCode', 'name', 'category', 'gstin', 'pan', 'msmeStatus', 'msmeRegNo', 'tradeLicenseNo', 'bankName', 'accountNo', 'ifscCode', 'cancelledChequeRef', 'contactPerson', 'phone', 'email', 'address', 'onboardingStage', 'ratingScore', 'ratingCount', 'flaggedForReview', 'blacklistReason', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.workspaceId is string && data.workspaceId.size() >= 1 && data.workspaceId.size() <= 64 && data.workspaceId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.vendorCode is string && data.vendorCode.size() >= 1 && data.vendorCode.size() <= 40 && data.vendorCode.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.category in ['Material Supplier', 'Equipment Rental', 'Service Provider', 'Labor / Work Subcontractor']
+        && isOptionalString(data, 'gstin', 20)
+        && isOptionalString(data, 'pan', 16)
+        && (!('msmeStatus' in data) || data.msmeStatus in ['Not Registered', 'Micro', 'Small', 'Medium'])
+        && isOptionalString(data, 'msmeRegNo', 40)
+        && isOptionalString(data, 'tradeLicenseNo', 60)
+        && isOptionalString(data, 'bankName', 100)
+        && isOptionalString(data, 'accountNo', 40)
+        && isOptionalString(data, 'ifscCode', 20)
+        && isOptionalString(data, 'cancelledChequeRef', 120)
+        && isOptionalString(data, 'contactPerson', 120)
+        && isOptionalString(data, 'phone', 30)
+        && isOptionalString(data, 'email', 180)
+        && isOptionalString(data, 'address', 260)
+        && data.onboardingStage in ['Draft', 'Pending Procurement Review', 'Pending Finance Verification', 'Approved', 'Blacklisted']
+        && (!('ratingScore' in data) || (data.ratingScore is number && data.ratingScore >= 0 && data.ratingScore <= 100))
+        && (!('ratingCount' in data) || (data.ratingCount is number && data.ratingCount >= 0))
+        && isOptionalBool(data, 'flaggedForReview')
+        && isOptionalString(data, 'blacklistReason', 300)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVendorDocument(data) {
+      return data.keys().hasAll(['ownerId', 'workspaceId', 'vendorId', 'vendorName', 'docType', 'documentNo', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'workspaceId', 'vendorId', 'vendorName', 'docType', 'documentNo', 'issuer', 'amount', 'issueDate', 'expiryDate', 'status', 'notes', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.workspaceId is string && data.workspaceId.size() >= 1 && data.workspaceId.size() <= 64 && data.workspaceId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.vendorId is string && data.vendorId.size() >= 1 && data.vendorId.size() <= 128 && data.vendorId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.vendorName is string && data.vendorName.size() >= 1 && data.vendorName.size() <= 160
+        && data.docType in ['WC Policy', 'CAR Policy', 'Safety Certification', 'NDA', 'Trade License', 'GST Certificate', 'Cancelled Cheque', 'Performance BG', 'Advance BG', 'Retention BG', 'Statutory Compliance']
+        && data.documentNo is string && data.documentNo.size() >= 1 && data.documentNo.size() <= 80
+        && isOptionalString(data, 'issuer', 140)
+        && (!('amount' in data) || (data.amount is number && data.amount >= 0))
+        && isOptionalString(data, 'issueDate', 20)
+        && isOptionalString(data, 'expiryDate', 20)
+        && data.status in ['Valid', 'Expiring Soon', 'Expired', 'Released']
+        && isOptionalString(data, 'notes', 400)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVendorWorkOrder(data) {
+      return data.keys().hasAll(['ownerId', 'workspaceId', 'woNo', 'orderType', 'vendorId', 'vendorName', 'projectCode', 'scopeSummary', 'baseValue', 'totalValue', 'revisionNo', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'workspaceId', 'woNo', 'orderType', 'vendorId', 'vendorName', 'projectCode', 'boqItemRef', 'scopeSummary', 'baseValue', 'amendmentValue', 'totalValue', 'paymentTerms', 'ldClause', 'retentionPercent', 'mobAdvanceAmount', 'tdsPercent', 'milestoneSummary', 'revisionNo', 'amendmentNotes', 'quoteRank', 'status', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.workspaceId is string && data.workspaceId.size() >= 1 && data.workspaceId.size() <= 64 && data.workspaceId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.woNo is string && data.woNo.size() >= 1 && data.woNo.size() <= 64
+        && data.orderType in ['Subcontract WO', 'Purchase Order', 'RFQ Quote']
+        && data.vendorId is string && data.vendorId.size() >= 1 && data.vendorId.size() <= 128 && data.vendorId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.vendorName is string && data.vendorName.size() >= 1 && data.vendorName.size() <= 160
+        && data.projectCode is string && data.projectCode.size() >= 1 && data.projectCode.size() <= 40
+        && isOptionalString(data, 'boqItemRef', 80)
+        && data.scopeSummary is string && data.scopeSummary.size() >= 1 && data.scopeSummary.size() <= 300
+        && data.baseValue is number && data.baseValue >= 0
+        && isOptionalNumber(data, 'amendmentValue')
+        && data.totalValue is number && data.totalValue >= 0
+        && isOptionalString(data, 'paymentTerms', 180)
+        && isOptionalString(data, 'ldClause', 180)
+        && (!('retentionPercent' in data) || (data.retentionPercent is number && data.retentionPercent >= 0 && data.retentionPercent <= 50))
+        && (!('mobAdvanceAmount' in data) || (data.mobAdvanceAmount is number && data.mobAdvanceAmount >= 0))
+        && (!('tdsPercent' in data) || (data.tdsPercent is number && data.tdsPercent >= 0 && data.tdsPercent <= 30))
+        && isOptionalString(data, 'milestoneSummary', 300)
+        && data.revisionNo is number && data.revisionNo >= 0
+        && isOptionalString(data, 'amendmentNotes', 400)
+        && (!('quoteRank' in data) || data.quoteRank in ['L1', 'L2', 'L3', 'Direct'])
+        && data.status in ['Draft', 'Pending', 'Approved', 'In Progress', 'Completed', 'Closed', 'Rejected']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVendorRaBill(data) {
+      return data.keys().hasAll(['ownerId', 'workspaceId', 'billType', 'billNo', 'woId', 'woNo', 'vendorId', 'vendorName', 'projectCode', 'billDate', 'currentGrossAmount', 'netPayable', 'paymentStatus', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'workspaceId', 'billType', 'billNo', 'woId', 'woNo', 'vendorId', 'vendorName', 'projectCode', 'billDate', 'dueDate', 'mbRefNo', 'grnRefNo', 'poQty', 'grnQty', 'invoiceQty', 'threeWayMatched', 'cumulativeCertifiedAmount', 'previousBilledAmount', 'currentGrossAmount', 'gstPercent', 'gstAmount', 'retentionPercent', 'retentionAmount', 'mobAdvanceRecovery', 'tdsPercent', 'tdsAmount', 'freeIssuePenalty', 'safetyHoldback', 'totalDeductions', 'netPayable', 'retentionReleasePcStatus', 'retentionReleaseDlpStatus', 'paymentStatus', 'paidAmount', 'paidDate', 'paymentRefNo', 'paymentMode', 'paymentReceiptName', 'paymentReceiptLocalKey', 'paymentReceiptUrl', 'notes', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.workspaceId is string && data.workspaceId.size() >= 1 && data.workspaceId.size() <= 64 && data.workspaceId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.billType in ['Subcontractor RA Bill', 'Material 3-Way Invoice']
+        && data.billNo is string && data.billNo.size() >= 1 && data.billNo.size() <= 64
+        && data.woId is string && data.woId.size() >= 1 && data.woId.size() <= 128 && data.woId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.woNo is string && data.woNo.size() >= 1 && data.woNo.size() <= 64
+        && data.vendorId is string && data.vendorId.size() >= 1 && data.vendorId.size() <= 128 && data.vendorId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.vendorName is string && data.vendorName.size() >= 1 && data.vendorName.size() <= 160
+        && data.projectCode is string && data.projectCode.size() >= 1 && data.projectCode.size() <= 40
+        && data.billDate is string && data.billDate.size() >= 1 && data.billDate.size() <= 20
+        && isOptionalString(data, 'dueDate', 20)
+        && isOptionalString(data, 'mbRefNo', 64)
+        && isOptionalString(data, 'grnRefNo', 64)
+        && isOptionalNumber(data, 'poQty')
+        && isOptionalNumber(data, 'grnQty')
+        && isOptionalNumber(data, 'invoiceQty')
+        && isOptionalBool(data, 'threeWayMatched')
+        && isOptionalNumber(data, 'cumulativeCertifiedAmount')
+        && isOptionalNumber(data, 'previousBilledAmount')
+        && data.currentGrossAmount is number && data.currentGrossAmount >= 0
+        && isOptionalNumber(data, 'gstPercent')
+        && isOptionalNumber(data, 'gstAmount')
+        && isOptionalNumber(data, 'retentionPercent')
+        && isOptionalNumber(data, 'retentionAmount')
+        && isOptionalNumber(data, 'mobAdvanceRecovery')
+        && isOptionalNumber(data, 'tdsPercent')
+        && isOptionalNumber(data, 'tdsAmount')
+        && isOptionalNumber(data, 'freeIssuePenalty')
+        && isOptionalNumber(data, 'safetyHoldback')
+        && isOptionalNumber(data, 'totalDeductions')
+        && data.netPayable is number && data.netPayable >= 0
+        && (!('retentionReleasePcStatus' in data) || data.retentionReleasePcStatus in ['Held', 'Released'])
+        && (!('retentionReleaseDlpStatus' in data) || data.retentionReleaseDlpStatus in ['Held', 'Released'])
+        && data.paymentStatus in ['Pending Approval', 'Approved (AP)', 'Partially Paid', 'Paid', 'Rejected']
+        && isOptionalNumber(data, 'paidAmount')
+        && isOptionalString(data, 'paidDate', 20)
+        && isOptionalString(data, 'paymentRefNo', 80)
+        && (!('paymentMode' in data) || data.paymentMode in ['NEFT/RTGS', 'UPI', 'Cheque', 'Cash', 'Card', 'Bank Transfer'])
+        && isOptionalString(data, 'paymentReceiptName', 200)
+        && isOptionalId(data, 'paymentReceiptLocalKey')
+        && isOptionalString(data, 'paymentReceiptUrl', 500)
+        && isOptionalString(data, 'notes', 600)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVendorEvaluation(data) {
+      return data.keys().hasAll(['ownerId', 'workspaceId', 'vendorId', 'vendorName', 'evalDate', 'deliveryScore', 'qualityScore', 'safetyScore', 'pricingScore', 'weightedTotal', 'evaluatorName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'workspaceId', 'vendorId', 'vendorName', 'projectCode', 'refNo', 'evalDate', 'deliveryScore', 'qualityScore', 'safetyScore', 'pricingScore', 'weightedTotal', 'evaluatorName', 'remarks', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.workspaceId is string && data.workspaceId.size() >= 1 && data.workspaceId.size() <= 64 && data.workspaceId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.vendorId is string && data.vendorId.size() >= 1 && data.vendorId.size() <= 128 && data.vendorId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.vendorName is string && data.vendorName.size() >= 1 && data.vendorName.size() <= 160
+        && isOptionalString(data, 'projectCode', 40)
+        && isOptionalString(data, 'refNo', 64)
+        && data.evalDate is string && data.evalDate.size() >= 1 && data.evalDate.size() <= 20
+        && data.deliveryScore is number && data.deliveryScore >= 0 && data.deliveryScore <= 100
+        && data.qualityScore is number && data.qualityScore >= 0 && data.qualityScore <= 100
+        && data.safetyScore is number && data.safetyScore >= 0 && data.safetyScore <= 100
+        && data.pricingScore is number && data.pricingScore >= 0 && data.pricingScore <= 100
+        && data.weightedTotal is number && data.weightedTotal >= 0 && data.weightedTotal <= 100
+        && data.evaluatorName is string && data.evaluatorName.size() >= 1 && data.evaluatorName.size() <= 120
+        && isOptionalString(data, 'remarks', 400)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidActiveUserPresence(data) {
+      return data.keys().hasAll(['uid', 'workspaceId', 'displayName', 'role', 'status', 'isSuperAdmin', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'workspaceId', 'displayName', 'role', 'department', 'status', 'isSuperAdmin', 'lastLoginAt', 'updatedAt'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.workspaceId is string && data.workspaceId.size() >= 1 && data.workspaceId.size() <= 64 && data.workspaceId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.role in ['Director', 'Head Office Approver', 'Accountant', 'Project Manager', 'Site Engineer', 'Billing Engineer', 'Procurement Manager', 'Finance / Accounts', 'Storekeeper', 'Auditor', 'Vendor Portal', 'Viewer']
+        && isOptionalString(data, 'department', 80)
+        && data.status in ['active', 'pending', 'suspended']
+        && data.isSuperAdmin is bool
+        && (!('lastLoginAt' in data) || data.lastLoginAt is timestamp)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEmployee(data) {
+      return data.keys().hasAll(['ownerId', 'workspaceId', 'empCode', 'fullName', 'email', 'designation', 'basicSalary', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'workspaceId', 'empCode', 'fullName', 'email', 'phone', 'designation', 'department', 'siteLocation', 'joiningDate', 'bankName', 'accountNo', 'ifscCode', 'panNo', 'uanNo', 'esicNo', 'basicSalary', 'hra', 'conveyanceAllowance', 'specialAllowance', 'pfDeduction', 'esicDeduction', 'professionalTax', 'tdsDeduction', 'status', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.workspaceId is string && data.workspaceId.size() >= 1 && data.workspaceId.size() <= 64 && data.workspaceId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.empCode is string && data.empCode.size() >= 1 && data.empCode.size() <= 40 && data.empCode.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 180
+        && isOptionalString(data, 'phone', 30)
+        && data.designation is string && data.designation.size() >= 1 && data.designation.size() <= 100
+        && isOptionalString(data, 'department', 80)
+        && isOptionalString(data, 'siteLocation', 120)
+        && isOptionalString(data, 'joiningDate', 20)
+        && isOptionalString(data, 'bankName', 100)
+        && isOptionalString(data, 'accountNo', 40)
+        && isOptionalString(data, 'ifscCode', 20)
+        && isOptionalString(data, 'panNo', 20)
+        && isOptionalString(data, 'uanNo', 30)
+        && isOptionalString(data, 'esicNo', 30)
+        && data.basicSalary is number && data.basicSalary >= 0
+        && (!('hra' in data) || (data.hra is number && data.hra >= 0))
+        && (!('conveyanceAllowance' in data) || (data.conveyanceAllowance is number && data.conveyanceAllowance >= 0))
+        && (!('specialAllowance' in data) || (data.specialAllowance is number && data.specialAllowance >= 0))
+        && (!('pfDeduction' in data) || (data.pfDeduction is number && data.pfDeduction >= 0))
+        && (!('esicDeduction' in data) || (data.esicDeduction is number && data.esicDeduction >= 0))
+        && (!('professionalTax' in data) || (data.professionalTax is number && data.professionalTax >= 0))
+        && (!('tdsDeduction' in data) || (data.tdsDeduction is number && data.tdsDeduction >= 0))
+        && data.status in ['Active', 'On Leave', 'Exited']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSalarySlip(data) {
+      return data.keys().hasAll(['ownerId', 'workspaceId', 'slipNo', 'employeeId', 'empCode', 'employeeName', 'employeeEmail', 'payMonth', 'payDate', 'grossEarnings', 'totalDeductions', 'netPay', 'paymentStatus', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'workspaceId', 'slipNo', 'employeeId', 'empCode', 'employeeName', 'employeeEmail', 'designation', 'department', 'siteLocation', 'bankSummary', 'panNo', 'uanNo', 'payMonth', 'payDate', 'workingDays', 'paidDays', 'lopDays', 'basicSalary', 'hra', 'conveyanceAllowance', 'specialAllowance', 'overtimeAmount', 'bonusAmount', 'grossEarnings', 'pfDeduction', 'esicDeduction', 'professionalTax', 'tdsDeduction', 'advanceRecovery', 'otherDeduction', 'totalDeductions', 'netPay', 'paymentStatus', 'paymentMode', 'paymentRefNo', 'paymentReceiptName', 'paymentReceiptLocalKey', 'paymentReceiptUrl', 'emailSent', 'emailedAt', 'emailedBy', 'notes', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.workspaceId is string && data.workspaceId.size() >= 1 && data.workspaceId.size() <= 64 && data.workspaceId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.slipNo is string && data.slipNo.size() >= 1 && data.slipNo.size() <= 64
+        && data.employeeId is string && data.employeeId.size() >= 1 && data.employeeId.size() <= 128 && data.employeeId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.empCode is string && data.empCode.size() >= 1 && data.empCode.size() <= 40
+        && data.employeeName is string && data.employeeName.size() >= 1 && data.employeeName.size() <= 120
+        && data.employeeEmail is string && data.employeeEmail.size() >= 3 && data.employeeEmail.size() <= 180
+        && isOptionalString(data, 'designation', 100)
+        && isOptionalString(data, 'department', 80)
+        && isOptionalString(data, 'siteLocation', 120)
+        && isOptionalString(data, 'bankSummary', 140)
+        && isOptionalString(data, 'panNo', 20)
+        && isOptionalString(data, 'uanNo', 30)
+        && data.payMonth is string && data.payMonth.size() >= 1 && data.payMonth.size() <= 20
+        && data.payDate is string && data.payDate.size() >= 1 && data.payDate.size() <= 20
+        && (!('workingDays' in data) || (data.workingDays is number && data.workingDays >= 0 && data.workingDays <= 31))
+        && (!('paidDays' in data) || (data.paidDays is number && data.paidDays >= 0 && data.paidDays <= 31))
+        && (!('lopDays' in data) || (data.lopDays is number && data.lopDays >= 0 && data.lopDays <= 31))
+        && isOptionalNumber(data, 'basicSalary')
+        && isOptionalNumber(data, 'hra')
+        && isOptionalNumber(data, 'conveyanceAllowance')
+        && isOptionalNumber(data, 'specialAllowance')
+        && isOptionalNumber(data, 'overtimeAmount')
+        && isOptionalNumber(data, 'bonusAmount')
+        && data.grossEarnings is number && data.grossEarnings >= 0
+        && isOptionalNumber(data, 'pfDeduction')
+        && isOptionalNumber(data, 'esicDeduction')
+        && isOptionalNumber(data, 'professionalTax')
+        && isOptionalNumber(data, 'tdsDeduction')
+        && isOptionalNumber(data, 'advanceRecovery')
+        && isOptionalNumber(data, 'otherDeduction')
+        && data.totalDeductions is number && data.totalDeductions >= 0
+        && data.netPay is number && data.netPay >= 0
+        && data.paymentStatus in ['Pending', 'Paid']
+        && (!('paymentMode' in data) || data.paymentMode in ['NEFT/RTGS', 'UPI', 'Cheque', 'Cash', 'Bank Transfer'])
+        && isOptionalString(data, 'paymentRefNo', 80)
+        && isOptionalString(data, 'paymentReceiptName', 200)
+        && isOptionalId(data, 'paymentReceiptLocalKey')
+        && isOptionalString(data, 'paymentReceiptUrl', 500)
+        && isOptionalBool(data, 'emailSent')
+        && isOptionalString(data, 'emailedAt', 40)
+        && isOptionalString(data, 'emailedBy', 180)
+        && isOptionalString(data, 'notes', 400)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPayslipTemplate(data) {
+      return data.keys().hasAll(['workspaceId', 'templateName', 'companyName', 'accentColor', 'headerStyle', 'showLogo', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['workspaceId', 'templateName', 'companyName', 'companySubtitle', 'companyAddress', 'companyContact', 'cinNo', 'pfEstCode', 'esicCode', 'accentColor', 'headerStyle', 'showLogo', 'showBankDetails', 'showStatutoryIds', 'showAttendanceSummary', 'showPaymentRef', 'showAuthorizedSignatory', 'showCompanySeal', 'authorizedSignatoryLabel', 'footerNote', 'confidentialityText', 'updatedBy', 'createdAt', 'updatedAt'])
+        && data.workspaceId is string && data.workspaceId.size() >= 1 && data.workspaceId.size() <= 64 && data.workspaceId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.templateName is string && data.templateName.size() >= 1 && data.templateName.size() <= 100
+        && data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 160
+        && isOptionalString(data, 'companySubtitle', 160)
+        && isOptionalString(data, 'companyAddress', 300)
+        && isOptionalString(data, 'companyContact', 180)
+        && isOptionalString(data, 'cinNo', 60)
+        && isOptionalString(data, 'pfEstCode', 60)
+        && isOptionalString(data, 'esicCode', 60)
+        && data.accentColor is string && data.accentColor.size() >= 4 && data.accentColor.size() <= 20
+        && data.headerStyle in ['classic', 'modern-band', 'minimal-border']
+        && data.showLogo is bool
+        && isOptionalBool(data, 'showBankDetails')
+        && isOptionalBool(data, 'showStatutoryIds')
+        && isOptionalBool(data, 'showAttendanceSummary')
+        && isOptionalBool(data, 'showPaymentRef')
+        && isOptionalBool(data, 'showAuthorizedSignatory')
+        && isOptionalBool(data, 'showCompanySeal')
+        && isOptionalString(data, 'authorizedSignatoryLabel', 120)
+        && isOptionalString(data, 'footerNote', 400)
+        && isOptionalString(data, 'confidentialityText', 200)
+        && isOptionalString(data, 'updatedBy', 120)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRbacRoleRule(data) {
+      return data.keys().hasAll(['workspaceId', 'roleKey', 'role', 'tendersBoq', 'hoApprovals', 'lettersSeal', 'salesGst', 'embDpr', 'userAdmin', 'canHoApprove', 'canApproveLetters', 'canCreateSales', 'canCreateGstBill', 'canSignGstBill', 'canManageUsers', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['workspaceId', 'roleKey', 'role', 'tendersBoq', 'hoApprovals', 'lettersSeal', 'salesGst', 'embDpr', 'userAdmin', 'canHoApprove', 'canApproveLetters', 'canCreateSales', 'canCreateGstBill', 'canSignGstBill', 'canManageUsers', 'updatedBy', 'createdAt', 'updatedAt'])
+        && data.workspaceId is string && data.workspaceId.size() >= 1 && data.workspaceId.size() <= 64 && data.workspaceId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.roleKey is string && data.roleKey.size() >= 1 && data.roleKey.size() <= 64 && data.roleKey.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.role in ['Director', 'Head Office Approver', 'Accountant', 'Project Manager', 'Site Engineer', 'Billing Engineer', 'Procurement Manager', 'Finance / Accounts', 'Storekeeper', 'Auditor', 'Vendor Portal', 'Viewer']
+        && data.tendersBoq is string && data.tendersBoq.size() >= 1 && data.tendersBoq.size() <= 60
+        && data.hoApprovals is string && data.hoApprovals.size() >= 1 && data.hoApprovals.size() <= 60
+        && data.lettersSeal is string && data.lettersSeal.size() >= 1 && data.lettersSeal.size() <= 60
+        && data.salesGst is string && data.salesGst.size() >= 1 && data.salesGst.size() <= 60
+        && data.embDpr is string && data.embDpr.size() >= 1 && data.embDpr.size() <= 60
+        && data.userAdmin is string && data.userAdmin.size() >= 1 && data.userAdmin.size() <= 60
+        && data.canHoApprove is bool
+        && data.canApproveLetters is bool
+        && data.canCreateSales is bool
+        && data.canCreateGstBill is bool
+        && data.canSignGstBill is bool
+        && data.canManageUsers is bool
+        && isOptionalString(data, 'updatedBy', 120)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSalesEntry(data) {
+      return data.keys().hasAll(['ownerId', 'workspaceId', 'salesNo', 'entryDate', 'saleType', 'sector', 'customerName', 'description', 'quantity', 'unit', 'rate', 'taxableAmount', 'supplyType', 'gstRate', 'cgstAmount', 'sgstAmount', 'igstAmount', 'totalGstAmount', 'grandTotal', 'paymentStatus', 'hoStatus', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'workspaceId', 'salesNo', 'entryDate', 'financialYear', 'saleType', 'projectCode', 'workOrderRef', 'sector', 'customerName', 'customerGstin', 'customerState', 'customerAddress', 'customerEmail', 'description', 'hsnSacCode', 'quantity', 'unit', 'rate', 'taxableAmount', 'supplyType', 'gstRate', 'cgstAmount', 'sgstAmount', 'igstAmount', 'totalGstAmount', 'grandTotal', 'paymentStatus', 'paymentMode', 'paymentRefNo', 'paymentReceiptName', 'paymentReceiptLocalKey', 'paymentReceiptUrl', 'hoStatus', 'gstBillId', 'gstBillNo', 'createdByName', 'notes', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.workspaceId is string && data.workspaceId.size() >= 1 && data.workspaceId.size() <= 64 && data.workspaceId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.salesNo is string && data.salesNo.size() >= 1 && data.salesNo.size() <= 64
+        && data.entryDate is string && data.entryDate.size() >= 1 && data.entryDate.size() <= 20
+        && isOptionalString(data, 'financialYear', 20)
+        && data.saleType in ['Contract Billing', 'Material Supply', 'Equipment Hire', 'Scrap / Misc Sale', 'Consultancy / Service']
+        && isOptionalString(data, 'projectCode', 40)
+        && isOptionalString(data, 'workOrderRef', 80)
+        && data.sector in ['GOV', 'PRIVATE']
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 160
+        && isOptionalString(data, 'customerGstin', 20)
+        && isOptionalString(data, 'customerState', 60)
+        && isOptionalString(data, 'customerAddress', 300)
+        && isOptionalString(data, 'customerEmail', 180)
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 300
+        && isOptionalString(data, 'hsnSacCode', 20)
+        && data.quantity is number && data.quantity >= 0
+        && data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 24
+        && data.rate is number && data.rate >= 0
+        && data.taxableAmount is number && data.taxableAmount >= 0
+        && data.supplyType in ['Intra-State (CGST + SGST)', 'Inter-State (IGST)']
+        && data.gstRate is number && data.gstRate >= 0 && data.gstRate <= 28
+        && data.cgstAmount is number && data.cgstAmount >= 0
+        && data.sgstAmount is number && data.sgstAmount >= 0
+        && data.igstAmount is number && data.igstAmount >= 0
+        && data.totalGstAmount is number && data.totalGstAmount >= 0
+        && data.grandTotal is number && data.grandTotal >= 0
+        && data.paymentStatus in ['Unpaid', 'Partially Paid', 'Paid']
+        && (!('paymentMode' in data) || data.paymentMode in ['NEFT/RTGS', 'UPI', 'Cheque', 'Cash', 'Card', 'Bank Transfer'])
+        && isOptionalString(data, 'paymentRefNo', 80)
+        && isOptionalString(data, 'paymentReceiptName', 200)
+        && isOptionalId(data, 'paymentReceiptLocalKey')
+        && isOptionalString(data, 'paymentReceiptUrl', 500)
+        && data.hoStatus in ['Pending', 'Approved', 'Rejected']
+        && isOptionalId(data, 'gstBillId')
+        && isOptionalString(data, 'gstBillNo', 64)
+        && isOptionalString(data, 'createdByName', 120)
+        && isOptionalString(data, 'notes', 600)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGstBill(data) {
+      return data.keys().hasAll(['ownerId', 'workspaceId', 'invoiceNo', 'invoiceDate', 'sector', 'sellerName', 'sellerGstin', 'buyerName', 'reverseCharge', 'supplyType', 'items', 'taxableAmount', 'cgstAmount', 'sgstAmount', 'igstAmount', 'totalGstAmount', 'roundOff', 'grandTotal', 'paymentStatus', 'createdByAccountantName', 'createdByAccountantRole', 'signingStatus', 'signingMethod', 'hoStatus', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'workspaceId', 'invoiceNo', 'invoiceDate', 'dueDate', 'financialYear', 'salesEntryId', 'salesNo', 'projectId', 'projectCode', 'workOrderRef', 'raBillId', 'raBillNo', 'boqRevisionNo', 'sector', 'sellerName', 'sellerGstin', 'sellerAddress', 'sellerStateCode', 'buyerName', 'buyerGstin', 'buyerState', 'buyerAddress', 'buyerEmail', 'placeOfSupply', 'reverseCharge', 'ewayBillNo', 'irnNo', 'supplyType', 'items', 'taxableAmount', 'cgstAmount', 'sgstAmount', 'igstAmount', 'totalGstAmount', 'roundOff', 'grandTotal', 'paymentStatus', 'paymentMode', 'paymentRefNo', 'paymentReceiptName', 'paymentReceiptLocalKey', 'paymentReceiptUrl', 'createdByAccountantName', 'createdByAccountantRole', 'signingStatus', 'signingMethod', 'signedByUid', 'signedByName', 'signedByDesignation', 'signedByEmail', 'signedAt', 'eSignCertId', 'signatureMode', 'signatureDataUrl', 'sealMode', 'sealDataUrl', 'hoStatus', 'emailSent', 'emailedAt', 'emailedBy', 'notes', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.workspaceId is string && data.workspaceId.size() >= 1 && data.workspaceId.size() <= 64 && data.workspaceId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.invoiceNo is string && data.invoiceNo.size() >= 1 && data.invoiceNo.size() <= 64
+        && data.invoiceDate is string && data.invoiceDate.size() >= 1 && data.invoiceDate.size() <= 20
+        && isOptionalString(data, 'dueDate', 20)
+        && isOptionalString(data, 'financialYear', 20)
+        && isOptionalId(data, 'salesEntryId')
+        && isOptionalString(data, 'salesNo', 64)
+        && isOptionalId(data, 'projectId')
+        && isOptionalString(data, 'projectCode', 40)
+        && isOptionalString(data, 'workOrderRef', 80)
+        && isOptionalId(data, 'raBillId')
+        && isOptionalString(data, 'raBillNo', 64)
+        && (!('boqRevisionNo' in data) || (data.boqRevisionNo is number && data.boqRevisionNo >= 0))
+        && data.sector in ['GOV', 'PRIVATE']
+        && data.sellerName is string && data.sellerName.size() >= 1 && data.sellerName.size() <= 160
+        && data.sellerGstin is string && data.sellerGstin.size() >= 5 && data.sellerGstin.size() <= 20
+        && isOptionalString(data, 'sellerAddress', 300)
+        && isOptionalString(data, 'sellerStateCode', 30)
+        && data.buyerName is string && data.buyerName.size() >= 1 && data.buyerName.size() <= 160
+        && isOptionalString(data, 'buyerGstin', 20)
+        && isOptionalString(data, 'buyerState', 60)
+        && isOptionalString(data, 'buyerAddress', 300)
+        && isOptionalString(data, 'buyerEmail', 180)
+        && isOptionalString(data, 'placeOfSupply', 80)
+        && data.reverseCharge is bool
+        && isOptionalString(data, 'ewayBillNo', 40)
+        && isOptionalString(data, 'irnNo', 80)
+        && data.supplyType in ['Intra-State (CGST + SGST)', 'Inter-State (IGST)']
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 40 && data.items[0] is map
+        && data.taxableAmount is number && data.taxableAmount >= 0
+        && data.cgstAmount is number && data.cgstAmount >= 0
+        && data.sgstAmount is number && data.sgstAmount >= 0
+        && data.igstAmount is number && data.igstAmount >= 0
+        && data.totalGstAmount is number && data.totalGstAmount >= 0
+        && data.roundOff is number
+        && data.grandTotal is number && data.grandTotal >= 0
+        && data.paymentStatus in ['Unpaid', 'Partially Paid', 'Paid']
+        && (!('paymentMode' in data) || data.paymentMode in ['NEFT/RTGS', 'UPI', 'Cheque', 'Cash', 'Card', 'Bank Transfer'])
+        && isOptionalString(data, 'paymentRefNo', 80)
+        && isOptionalString(data, 'paymentReceiptName', 200)
+        && isOptionalId(data, 'paymentReceiptLocalKey')
+        && isOptionalString(data, 'paymentReceiptUrl', 500)
+        && data.createdByAccountantName is string && data.createdByAccountantName.size() >= 1 && data.createdByAccountantName.size() <= 120
+        && data.createdByAccountantRole is string && data.createdByAccountantRole.size() >= 1 && data.createdByAccountantRole.size() <= 60
+        && data.signingStatus in ['Unsigned', 'Signed']
+        && data.signingMethod in ['none', 'esign', 'seal_and_sign', 'both']
+        && isOptionalId(data, 'signedByUid')
+        && isOptionalString(data, 'signedByName', 120)
+        && isOptionalString(data, 'signedByDesignation', 120)
+        && isOptionalString(data, 'signedByEmail', 180)
+        && isOptionalString(data, 'signedAt', 40)
+        && isOptionalString(data, 'eSignCertId', 64)
+        && (!('signatureMode' in data) || data.signatureMode in ['uploaded', 'drawn', 'script', 'esigned', 'none'])
+        && isOptionalString(data, 'signatureDataUrl', 120000)
+        && (!('sealMode' in data) || data.sealMode in ['default', 'uploaded', 'none'])
+        && isOptionalString(data, 'sealDataUrl', 120000)
+        && data.hoStatus in ['Pending', 'Approved', 'Rejected']
+        && isOptionalBool(data, 'emailSent')
+        && isOptionalString(data, 'emailedAt', 40)
+        && isOptionalString(data, 'emailedBy', 180)
+        && isOptionalString(data, 'notes', 600)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAccountantSignatory(data) {
+      return data.keys().hasAll(['userId', 'workspaceId', 'accountantName', 'designation', 'defaultSigningMethod', 'signatureMode', 'sealMode', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'workspaceId', 'accountantName', 'designation', 'membershipOrEmpId', 'defaultSigningMethod', 'signatureMode', 'signatureDataUrl', 'sealMode', 'sealDataUrl', 'createdAt', 'updatedAt'])
+        && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 && data.userId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.workspaceId is string && data.workspaceId.size() >= 1 && data.workspaceId.size() <= 64 && data.workspaceId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.accountantName is string && data.accountantName.size() >= 1 && data.accountantName.size() <= 120
+        && data.designation is string && data.designation.size() >= 1 && data.designation.size() <= 120
+        && isOptionalString(data, 'membershipOrEmpId', 40)
+        && data.defaultSigningMethod in ['esign', 'seal_and_sign', 'both']
+        && data.signatureMode in ['uploaded', 'drawn', 'script', 'none']
+        && isOptionalString(data, 'signatureDataUrl', 120000)
+        && data.sealMode in ['default', 'uploaded', 'none']
+        && isOptionalString(data, 'sealDataUrl', 120000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBankAccount(data) {
+      return data.keys().hasAll(['ownerId', 'workspaceId', 'bankName', 'accountNumber', 'accountType', 'openingBalance', 'currentBalance', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'workspaceId', 'bankName', 'branchName', 'accountNumber', 'ifscCode', 'accountType', 'companyCode', 'openingBalance', 'currentBalance', 'status', 'notes', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.workspaceId is string && data.workspaceId.size() >= 1 && data.workspaceId.size() <= 64 && data.workspaceId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.bankName is string && data.bankName.size() >= 1 && data.bankName.size() <= 140
+        && isOptionalString(data, 'branchName', 120)
+        && data.accountNumber is string && data.accountNumber.size() >= 4 && data.accountNumber.size() <= 40
+        && isOptionalString(data, 'ifscCode', 20)
+        && data.accountType in ['Current', 'Escrow', 'Savings', 'OD / CC Linked']
+        && isOptionalString(data, 'companyCode', 32)
+        && data.openingBalance is number
+        && data.currentBalance is number
+        && data.status in ['Active', 'Dormant', 'Closed']
+        && isOptionalString(data, 'notes', 600)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBankTransaction(data) {
+      return data.keys().hasAll(['ownerId', 'workspaceId', 'bankAccountId', 'bankAccountLabel', 'txnDate', 'description', 'debit', 'credit', 'category', 'source', 'reconciliationStatus', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'workspaceId', 'bankAccountId', 'bankAccountLabel', 'txnDate', 'valueDate', 'description', 'chequeOrRefNo', 'debit', 'credit', 'balance', 'category', 'projectCode', 'source', 'importBatchName', 'reconciliationStatus', 'notes', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.workspaceId is string && data.workspaceId.size() >= 1 && data.workspaceId.size() <= 64 && data.workspaceId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.bankAccountId is string && data.bankAccountId.size() >= 1 && data.bankAccountId.size() <= 128 && data.bankAccountId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.bankAccountLabel is string && data.bankAccountLabel.size() >= 1 && data.bankAccountLabel.size() <= 160
+        && data.txnDate is string && data.txnDate.size() >= 4 && data.txnDate.size() <= 20
+        && isOptionalString(data, 'valueDate', 20)
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 260
+        && isOptionalString(data, 'chequeOrRefNo', 80)
+        && data.debit is number && data.debit >= 0
+        && data.credit is number && data.credit >= 0
+        && isOptionalNumber(data, 'balance')
+        && data.category in ['Client Receipt / RA Bill', 'Vendor Payment', 'Payroll / Salary', 'Tax / GST / TDS', 'Loan EMI', 'CC Interest / Charges', 'Bank Charges', 'Site Imprest', 'Transfer', 'Other']
+        && isOptionalString(data, 'projectCode', 40)
+        && data.source in ['Statement Import', 'Manual Entry']
+        && isOptionalString(data, 'importBatchName', 160)
+        && data.reconciliationStatus in ['Unreconciled', 'Matched', 'Flagged']
+        && isOptionalString(data, 'notes', 600)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTermLoan(data) {
+      return data.keys().hasAll(['ownerId', 'workspaceId', 'lenderName', 'loanAccountNo', 'loanType', 'sanctionedAmount', 'interestRatePa', 'tenureMonths', 'startDate', 'emiDueDay', 'emiAmount', 'totalInterest', 'totalPayable', 'emisPaid', 'principalOutstanding', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'workspaceId', 'lenderName', 'loanAccountNo', 'loanType', 'linkedAssetOrProject', 'sanctionedAmount', 'interestRatePa', 'tenureMonths', 'startDate', 'emiDueDay', 'emiAmount', 'totalInterest', 'totalPayable', 'emisPaid', 'principalOutstanding', 'nextEmiDate', 'processingFee', 'collateralDetails', 'lastPaymentDate', 'lastPaymentRefNo', 'lastPaymentReceiptName', 'lastPaymentReceiptLocalKey', 'lastPaymentReceiptUrl', 'status', 'notes', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.workspaceId is string && data.workspaceId.size() >= 1 && data.workspaceId.size() <= 64 && data.workspaceId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.lenderName is string && data.lenderName.size() >= 1 && data.lenderName.size() <= 140
+        && data.loanAccountNo is string && data.loanAccountNo.size() >= 1 && data.loanAccountNo.size() <= 64
+        && data.loanType in ['Equipment Finance', 'Vehicle / Fleet Loan', 'Machinery Loan', 'Working Capital Term Loan', 'Project Term Loan', 'Property / Office Loan']
+        && isOptionalString(data, 'linkedAssetOrProject', 140)
+        && data.sanctionedAmount is number && data.sanctionedAmount >= 0
+        && data.interestRatePa is number && data.interestRatePa >= 0 && data.interestRatePa <= 60
+        && data.tenureMonths is number && data.tenureMonths >= 1 && data.tenureMonths <= 360
+        && data.startDate is string && data.startDate.size() >= 4 && data.startDate.size() <= 20
+        && data.emiDueDay is number && data.emiDueDay >= 1 && data.emiDueDay <= 28
+        && data.emiAmount is number && data.emiAmount >= 0
+        && data.totalInterest is number && data.totalInterest >= 0
+        && data.totalPayable is number && data.totalPayable >= 0
+        && data.emisPaid is number && data.emisPaid >= 0 && data.emisPaid <= 360
+        && data.principalOutstanding is number && data.principalOutstanding >= 0
+        && isOptionalString(data, 'nextEmiDate', 20)
+        && isOptionalNumber(data, 'processingFee')
+        && isOptionalString(data, 'collateralDetails', 200)
+        && isOptionalString(data, 'lastPaymentDate', 20)
+        && isOptionalString(data, 'lastPaymentRefNo', 80)
+        && isOptionalString(data, 'lastPaymentReceiptName', 200)
+        && isOptionalId(data, 'lastPaymentReceiptLocalKey')
+        && isOptionalString(data, 'lastPaymentReceiptUrl', 500)
+        && data.status in ['Active', 'Closed', 'Foreclosed', 'Overdue']
+        && isOptionalString(data, 'notes', 600)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCcLoan(data) {
+      return data.keys().hasAll(['ownerId', 'workspaceId', 'bankName', 'accountNo', 'facilityType', 'sanctionedLimit', 'drawingPower', 'utilizedAmount', 'interestRatePa', 'compoundingBasis', 'sanctionDate', 'renewalDueDate', 'alertDaysBefore', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'workspaceId', 'bankName', 'accountNo', 'facilityType', 'linkedEntityOrProject', 'sanctionedLimit', 'drawingPower', 'utilizedAmount', 'interestRatePa', 'penalInterestRatePa', 'compoundingBasis', 'sanctionDate', 'renewalDueDate', 'alertDaysBefore', 'stockStatementDueDay', 'securityMarginPercent', 'accruedInterestMonth', 'lastReviewDate', 'lastTxnRefNo', 'lastTxnReceiptName', 'lastTxnReceiptLocalKey', 'status', 'notes', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.workspaceId is string && data.workspaceId.size() >= 1 && data.workspaceId.size() <= 64 && data.workspaceId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.bankName is string && data.bankName.size() >= 1 && data.bankName.size() <= 140
+        && data.accountNo is string && data.accountNo.size() >= 1 && data.accountNo.size() <= 64
+        && data.facilityType in ['Cash Credit (CC)', 'Overdraft (OD)', 'Dropline OD', 'BG / LC Composite']
+        && isOptionalString(data, 'linkedEntityOrProject', 140)
+        && data.sanctionedLimit is number && data.sanctionedLimit >= 0
+        && data.drawingPower is number && data.drawingPower >= 0
+        && data.utilizedAmount is number && data.utilizedAmount >= 0
+        && data.interestRatePa is number && data.interestRatePa >= 0 && data.interestRatePa <= 60
+        && isOptionalNumber(data, 'penalInterestRatePa')
+        && data.compoundingBasis in ['Daily Product - Monthly Rest', 'Monthly Compounding', 'Quarterly Rest']
+        && data.sanctionDate is string && data.sanctionDate.size() >= 4 && data.sanctionDate.size() <= 20
+        && data.renewalDueDate is string && data.renewalDueDate.size() >= 4 && data.renewalDueDate.size() <= 20
+        && data.alertDaysBefore is number && data.alertDaysBefore >= 0 && data.alertDaysBefore <= 365
+        && isOptionalNumber(data, 'stockStatementDueDay')
+        && isOptionalNumber(data, 'securityMarginPercent')
+        && isOptionalNumber(data, 'accruedInterestMonth')
+        && isOptionalString(data, 'lastReviewDate', 20)
+        && isOptionalString(data, 'lastTxnRefNo', 80)
+        && isOptionalString(data, 'lastTxnReceiptName', 200)
+        && isOptionalId(data, 'lastTxnReceiptLocalKey')
+        && data.status in ['Active', 'Renewal Due', 'Expired', 'Closed']
+        && isOptionalString(data, 'notes', 600)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWoBoqItem(data) {
+      return data.keys().hasAll(['ownerId', 'workspaceId', 'projectId', 'projectCode', 'itemNo', 'description', 'unit', 'originalQty', 'originalRate', 'originalAmount', 'revisedQty', 'revisedRate', 'revisedAmount', 'revisionNo', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'workspaceId', 'projectId', 'projectCode', 'itemNo', 'description', 'category', 'hsnSac', 'unit', 'originalQty', 'originalRate', 'originalAmount', 'revisedQty', 'revisedRate', 'revisedAmount', 'revisionNo', 'status', 'remarks', 'sortOrder', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.workspaceId is string && data.workspaceId.size() >= 1 && data.workspaceId.size() <= 64 && data.workspaceId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.projectId is string && data.projectId.size() >= 1 && data.projectId.size() <= 128 && data.projectId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.projectCode is string && data.projectCode.size() >= 1 && data.projectCode.size() <= 40
+        && data.itemNo is string && data.itemNo.size() >= 1 && data.itemNo.size() <= 32
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 300
+        && isOptionalString(data, 'category', 80)
+        && isOptionalString(data, 'hsnSac', 20)
+        && data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 24
+        && data.originalQty is number && data.originalQty >= 0
+        && data.originalRate is number && data.originalRate >= 0
+        && data.originalAmount is number && data.originalAmount >= 0
+        && data.revisedQty is number && data.revisedQty >= 0
+        && data.revisedRate is number && data.revisedRate >= 0
+        && data.revisedAmount is number && data.revisedAmount >= 0
+        && data.revisionNo is number && data.revisionNo >= 0
+        && data.status in ['Original', 'Revised', 'Extra Item', 'Omitted']
+        && isOptionalString(data, 'remarks', 300)
+        && (!('sortOrder' in data) || (data.sortOrder is number && data.sortOrder >= 0))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWoBoqRevision(data) {
+      return data.keys().hasAll(['ownerId', 'workspaceId', 'projectId', 'projectCode', 'revisionNo', 'revisionRef', 'revisionDate', 'reason', 'previousValue', 'revisedValue', 'deltaValue', 'itemCount', 'createdByName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'workspaceId', 'projectId', 'projectCode', 'revisionNo', 'revisionRef', 'revisionDate', 'reason', 'previousValue', 'revisedValue', 'deltaValue', 'itemCount', 'sourceFileName', 'createdByName', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.workspaceId is string && data.workspaceId.size() >= 1 && data.workspaceId.size() <= 64 && data.workspaceId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.projectId is string && data.projectId.size() >= 1 && data.projectId.size() <= 128 && data.projectId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.projectCode is string && data.projectCode.size() >= 1 && data.projectCode.size() <= 40
+        && data.revisionNo is number && data.revisionNo >= 0
+        && data.revisionRef is string && data.revisionRef.size() >= 1 && data.revisionRef.size() <= 80
+        && data.revisionDate is string && data.revisionDate.size() >= 4 && data.revisionDate.size() <= 20
+        && data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 400
+        && data.previousValue is number && data.previousValue >= 0
+        && data.revisedValue is number && data.revisedValue >= 0
+        && data.deltaValue is number
+        && data.itemCount is number && data.itemCount >= 0
+        && isOptionalString(data, 'sourceFileName', 200)
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWoRaBill(data) {
+      return data.keys().hasAll(['ownerId', 'workspaceId', 'raBillNo', 'billDate', 'projectId', 'projectCode', 'projectName', 'clientName', 'sector', 'boqRevisionNo', 'items', 'previousGrossAmount', 'currentGrossAmount', 'cumulativeGrossAmount', 'escalationAmount', 'subTotal', 'gstPercent', 'gstAmount', 'gstTds', 'labourCess', 'itTdsPercent', 'itTds', 'retentionPercent', 'retention', 'totalDeductions', 'netPayable', 'hoStatus', 'createdByName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'workspaceId', 'raBillNo', 'billDate', 'projectId', 'projectCode', 'projectName', 'workOrderRef', 'clientName', 'sector', 'boqRevisionNo', 'mbRefNo', 'periodFrom', 'periodTo', 'items', 'previousGrossAmount', 'currentGrossAmount', 'cumulativeGrossAmount', 'escalationPercent', 'escalationAmount', 'subTotal', 'gstPercent', 'gstAmount', 'gstTds', 'labourCess', 'itTdsPercent', 'itTds', 'retentionPercent', 'retention', 'royaltyAmount', 'mobAdvanceRecovery', 'contraCharges', 'totalDeductions', 'netPayable', 'hoStatus', 'gstBillId', 'gstBillNo', 'createdByName', 'notes', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.workspaceId is string && data.workspaceId.size() >= 1 && data.workspaceId.size() <= 64 && data.workspaceId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.raBillNo is string && data.raBillNo.size() >= 1 && data.raBillNo.size() <= 64
+        && data.billDate is string && data.billDate.size() >= 4 && data.billDate.size() <= 20
+        && data.projectId is string && data.projectId.size() >= 1 && data.projectId.size() <= 128 && data.projectId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.projectCode is string && data.projectCode.size() >= 1 && data.projectCode.size() <= 40
+        && data.projectName is string && data.projectName.size() >= 1 && data.projectName.size() <= 180
+        && isOptionalString(data, 'workOrderRef', 80)
+        && data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 140
+        && data.sector in ['GOV', 'PRIVATE']
+        && data.boqRevisionNo is number && data.boqRevisionNo >= 0
+        && isOptionalString(data, 'mbRefNo', 64)
+        && isOptionalString(data, 'periodFrom', 20)
+        && isOptionalString(data, 'periodTo', 20)
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 50 && data.items[0] is map
+        && data.previousGrossAmount is number && data.previousGrossAmount >= 0
+        && data.currentGrossAmount is number && data.currentGrossAmount >= 0
+        && data.cumulativeGrossAmount is number && data.cumulativeGrossAmount >= 0
+        && isOptionalNumber(data, 'escalationPercent')
+        && data.escalationAmount is number
+        && data.subTotal is number && data.subTotal >= 0
+        && data.gstPercent is number && data.gstPercent >= 0 && data.gstPercent <= 28
+        && data.gstAmount is number && data.gstAmount >= 0
+        && data.gstTds is number && data.gstTds >= 0
+        && data.labourCess is number && data.labourCess >= 0
+        && data.itTdsPercent is number && data.itTdsPercent >= 0 && data.itTdsPercent <= 30
+        && data.itTds is number && data.itTds >= 0
+        && data.retentionPercent is number && data.retentionPercent >= 0 && data.retentionPercent <= 50
+        && data.retention is number && data.retention >= 0
+        && isOptionalNumber(data, 'royaltyAmount')
+        && isOptionalNumber(data, 'mobAdvanceRecovery')
+        && isOptionalNumber(data, 'contraCharges')
+        && data.totalDeductions is number && data.totalDeductions >= 0
+        && data.netPayable is number && data.netPayable >= 0
+        && data.hoStatus in ['Pending', 'Approved', 'Rejected']
+        && isOptionalId(data, 'gstBillId')
+        && isOptionalString(data, 'gstBillNo', 64)
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120
+        && isOptionalString(data, 'notes', 600)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && isOwner(adminId);
+      allow list: if isAdmin();
+      allow create, update, delete: if isValidId(adminId) && isBootstrappedAdmin();
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Only Super Admin can change a user's role
+          (isSuperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'role', 'department', 'companyId', 'status', 'passwordResetRequestedAt', 'passwordResetBy', 'updatedAt'])) ||
+          // Regular Admin can manage user profile/status/password-reset audit without changing role
+          (isAdmin() && incoming().role == existing().role && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'department', 'companyId', 'status', 'passwordResetRequestedAt', 'passwordResetBy', 'updatedAt'])) ||
+          (isOwner(userId) && incoming().role == existing().role && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'department', 'updatedAt']))
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // Super-Admin-Governed Per-User Seal & Signature Presets (No PII; write strictly restricted to Super Admin)
+    match /userSignatories/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isWorkspaceMember(existing().workspaceId));
+      allow list: if isVerified() && (isAdmin() || resource.data.userId == request.auth.uid || isWorkspaceMember(resource.data.workspaceId));
+      allow create: if isSuperAdmin()
+        && isValidId(userId)
+        && isValidUserSignatory(incoming())
+        && incoming().userId == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSuperAdmin()
+        && isValidId(userId)
+        && isValidUserSignatory(incoming())
+        && incoming().userId == existing().userId
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(userId) && isSuperAdmin();
+    }
+
+    // Central Documents Store (FY-Wise, Work Order-Wise, Enlistments with Expiry Alerts)
+    match /documents/{docId} {
+      allow get: if isValidId(docId) && isWorkspaceMember(existing().workspaceId);
+      allow list: if isVerified() && (isAdmin() || resource.data.ownerId == request.auth.uid || isWorkspaceMember(resource.data.workspaceId));
+      allow create: if isVerified()
+        && isValidId(docId)
+        && isValidDocumentStoreRecord(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isWorkspaceMember(incoming().workspaceId);
+      allow update: if isVerified()
+        && isValidId(docId)
+        && isValidDocumentStoreRecord(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isWorkspaceMember(existing().workspaceId)
+            && existing().status != 'Archived'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['vaultType', 'financialYear', 'workOrderRef', 'projectCode', 'enlistmentDepartment', 'enlistmentClass', 'tenderingLimit', 'category', 'docNo', 'title', 'issuingAuthority', 'issueDate', 'expiryDate', 'alertDaysBefore', 'fileName', 'fileMimeType', 'fileSizeBytes', 'fileUrl', 'localFileKey', 'notes', 'status', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(docId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+    }
+
+    match /companies/{companyId} {
+      allow get: if isValidId(companyId) && isWorkspaceMember(existing().workspaceId);
+      allow list: if isVerified() && (isAdmin() || resource.data.ownerId == request.auth.uid || isWorkspaceMember(resource.data.workspaceId));
+      allow create: if isVerified()
+        && isValidId(companyId)
+        && isValidCompany(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isWorkspaceMember(incoming().workspaceId);
+      allow update: if isVerified()
+        && isValidId(companyId)
+        && isValidCompany(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (isWorkspaceMember(existing().workspaceId) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'entityType', 'gstin', 'pan', 'sharePercent', 'leadPartner', 'status', 'updatedAt']))
+        );
+      allow delete: if isValidId(companyId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+    }
+
+    match /masterItems/{itemId} {
+      allow get: if isValidId(itemId) && isWorkspaceMember(existing().workspaceId);
+      allow list: if isVerified() && (isAdmin() || resource.data.ownerId == request.auth.uid || isWorkspaceMember(resource.data.workspaceId));
+      allow create: if isVerified()
+        && isValidId(itemId)
+        && isValidMasterItem(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isWorkspaceMember(incoming().workspaceId);
+      allow update: if isVerified()
+        && isValidId(itemId)
+        && isValidMasterItem(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (isWorkspaceMember(existing().workspaceId) && incoming().diff(existing()).affectedKeys().hasOnly(['category', 'code', 'name', 'hsnOrRef', 'unit', 'standardRate', 'gstRate', 'sector', 'updatedAt']))
+        );
+      allow delete: if isValidId(itemId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+    }
+
+    match /tenders/{tenderId} {
+      allow get: if isValidId(tenderId) && isWorkspaceMember(existing().workspaceId);
+      allow list: if isVerified() && (isAdmin() || resource.data.ownerId == request.auth.uid || isWorkspaceMember(resource.data.workspaceId));
+      allow create: if isVerified()
+        && isValidId(tenderId)
+        && isValidTender(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (!('hoStatus' in incoming()) || incoming().hoStatus == 'Pending' || isAdmin())
+        && isWorkspaceMember(incoming().workspaceId);
+      allow update: if isVerified()
+        && isValidId(tenderId)
+        && isValidTender(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isCheckerRole() && incoming().diff(existing()).affectedKeys().hasOnly(['hoStatus', 'updatedAt'])
+          ) || (
+            existing().status != 'Archived'
+            && isWorkspaceMember(existing().workspaceId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'portal', 'sector', 'authority', 'dueDate', 'estimatedValue', 'emdAmount', 'bgType', 'bgExpiry', 'overheadPercent', 'profitPercent', 'jvPartner', 'jvSharePercent', 'status', 'notes', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(tenderId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+    }
+
+    match /projects/{projectId} {
+      allow get: if isValidId(projectId) && isWorkspaceMember(existing().workspaceId);
+      allow list: if isVerified() && (isAdmin() || resource.data.ownerId == request.auth.uid || isWorkspaceMember(resource.data.workspaceId));
+      allow create: if isVerified()
+        && isValidId(projectId)
+        && isValidProject(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (!('hoStatus' in incoming()) || incoming().hoStatus == 'Pending' || isAdmin())
+        && isWorkspaceMember(incoming().workspaceId);
+      allow update: if isVerified()
+        && isValidId(projectId)
+        && isValidProject(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isCheckerRole() && incoming().diff(existing()).affectedKeys().hasOnly(['hoStatus', 'updatedAt'])
+          ) || (
+            existing().status != 'Closed'
+            && isWorkspaceMember(existing().workspaceId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'client', 'sector', 'departmentType', 'companyCode', 'contractValue', 'budgetCost', 'committedCost', 'actualCost', 'progressPercent', 'startDate', 'endDate', 'ldClause', 'escalationRule', 'loaRef', 'dlpMonths', 'retentionPercent', 'status', 'location', 'dprFileName', 'dprFileMimeType', 'dprLocalFileKey', 'dprFileUrl', 'dprUploadedAt', 'boqRevisionNo', 'boqLastRevisedAt', 'boqRevisionRef', 'boqRevisionNotes', 'originalBoqValue', 'revisedBoqValue', 'boqItemCount', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(projectId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+    }
+
+    match /operations/{recordId} {
+      allow get: if isValidId(recordId) && isWorkspaceMember(existing().workspaceId);
+      allow list: if isVerified() && (isAdmin() || resource.data.ownerId == request.auth.uid || isWorkspaceMember(resource.data.workspaceId));
+      allow create: if isVerified()
+        && isValidId(recordId)
+        && isValidOperation(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isAdmin() || incoming().status in ['Draft', 'Pending'])
+        && isWorkspaceMember(incoming().workspaceId);
+      allow update: if isVerified()
+        && isValidId(recordId)
+        && isValidOperation(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isCheckerRole() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes', 'updatedAt'])
+          ) || (
+            isWorkspaceMember(existing().workspaceId)
+            && existing().status in ['Draft', 'Pending', 'Rejected']
+            && incoming().status in ['Draft', 'Pending']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['subType', 'projectCode', 'sector', 'title', 'partyName', 'date', 'amount', 'quantity', 'unit', 'status', 'notes', 'metrics', 'paymentRefNo', 'paymentMode', 'paymentReceiptName', 'paymentReceiptMimeType', 'paymentReceiptLocalKey', 'paymentReceiptUrl', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(recordId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+    }
+
+    match /approvals/{approvalId} {
+      allow get: if isValidId(approvalId) && isWorkspaceMember(existing().workspaceId);
+      allow list: if isVerified() && (isAdmin() || resource.data.ownerId == request.auth.uid || isWorkspaceMember(resource.data.workspaceId));
+      allow create: if isVerified()
+        && isValidId(approvalId)
+        && isValidApproval(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().stage in ['Maker', 'Checker']
+        && isWorkspaceMember(incoming().workspaceId);
+      allow update: if isVerified()
+        && isValidId(approvalId)
+        && isValidApproval(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isLetterApproval(existing()) && (
+              isHoOrDilbor() || (
+                existing().stage in ['Maker', 'Checker']
+                && isWorkspaceMember(existing().workspaceId)
+                && existing().ownerId == request.auth.uid
+                && incoming().stage == 'Checker'
+                && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'amount', 'stage', 'updatedAt'])
+              )
+            )
+          ) || (
+            !isLetterApproval(existing()) && (
+              isAdmin() || (
+                existing().stage in ['Maker', 'Checker']
+                && isWorkspaceMember(existing().workspaceId)
+                && (
+                  (isCheckerRole() && incoming().diff(existing()).affectedKeys().hasOnly(['stage', 'checkerNotes', 'updatedAt'])) ||
+                  (existing().ownerId == request.auth.uid && incoming().stage == 'Checker' && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'amount', 'stage', 'updatedAt']))
+                )
+              )
+            )
+          )
+        );
+      allow delete: if isValidId(approvalId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid && existing().stage == 'Maker'));
+    }
+
+    // Official Singo Letterhead Documents (Approvals strictly from Head Office & Dilbor Hossain; Approved Letters Archived Permanently)
+    match /letters/{letterId} {
+      allow get: if isValidId(letterId) && isWorkspaceMember(existing().workspaceId);
+      allow list: if isVerified() && (isAdmin() || resource.data.ownerId == request.auth.uid || isWorkspaceMember(resource.data.workspaceId));
+      allow create: if isVerified()
+        && isValidId(letterId)
+        && isValidLetter(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().hoStatus == 'Pending'
+        && isWorkspaceMember(incoming().workspaceId);
+      allow update: if isVerified()
+        && isValidId(letterId)
+        && isValidLetter(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isHoOrDilbor() || (
+            isWorkspaceMember(existing().workspaceId)
+            && existing().hoStatus != 'Approved'
+            && incoming().hoStatus == 'Pending'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['refNo', 'letterDate', 'documentKind', 'category', 'projectCode', 'financialYear', 'workOrderRef', 'createdByName', 'signatoryUserId', 'jointSignatoryUserId', 'meetingDate', 'meetingTime', 'meetingVenue', 'customTitle', 'fontFamily', 'bodyAlign', 'fontSize', 'showRefDate', 'showRecipientBlock', 'showSubjectBlock', 'pinHeaderFooter', 'customHeaderName', 'customHeaderAddress', 'customHeaderContact', 'customFooterCin', 'customFooterAddress', 'recipientName', 'recipientOrg', 'recipientAddress', 'subject', 'referenceLine', 'salutation', 'body', 'closing', 'signatoryName', 'signatoryDesignation', 'signatoryDin', 'signatureStyle', 'signatureText', 'esignedDate', 'jointSignEnabled', 'jointSignatoryName', 'jointSignatoryDesignation', 'jointSignatoryDin', 'jointSignatureStyle', 'jointSignatureText', 'jointEsignedDate', 'sealApplied', 'sealStyle', 'qrEnabled', 'qrCustomPayload', 'aiGenerated', 'hoStatus', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(letterId) && (isSuperAdmin() || (isVerified() && existing().ownerId == request.auth.uid && existing().hoStatus != 'Approved'));
+    }
+
+    // --- Vendor & Subcontractor Management Collections ---
+
+    match /vendors/{vendorId} {
+      allow get: if isValidId(vendorId) && isWorkspaceMember(existing().workspaceId);
+      allow list: if isVerified() && (isAdmin() || resource.data.ownerId == request.auth.uid || isWorkspaceMember(resource.data.workspaceId));
+      allow create: if isVerified()
+        && isValidId(vendorId)
+        && isValidVendor(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isAdmin() || incoming().onboardingStage in ['Draft', 'Pending Procurement Review'])
+        && isWorkspaceMember(incoming().workspaceId);
+      allow update: if isVerified()
+        && isValidId(vendorId)
+        && isValidVendor(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isCheckerRole()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['onboardingStage', 'blacklistReason', 'ratingScore', 'ratingCount', 'flaggedForReview', 'updatedAt'])
+          ) || (
+            isWorkspaceMember(existing().workspaceId)
+            && existing().onboardingStage != 'Blacklisted'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'gstin', 'pan', 'msmeStatus', 'msmeRegNo', 'tradeLicenseNo', 'bankName', 'accountNo', 'ifscCode', 'cancelledChequeRef', 'contactPerson', 'phone', 'email', 'address', 'ratingScore', 'ratingCount', 'flaggedForReview', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(vendorId) && isAdmin();
+    }
+
+    match /vendorDocuments/{docId} {
+      allow get: if isValidId(docId) && isWorkspaceMember(existing().workspaceId);
+      allow list: if isVerified() && (isAdmin() || resource.data.ownerId == request.auth.uid || isWorkspaceMember(resource.data.workspaceId));
+      allow create: if isVerified()
+        && isValidId(docId)
+        && isValidVendorDocument(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isWorkspaceMember(incoming().workspaceId);
+      allow update: if isVerified()
+        && isValidId(docId)
+        && isValidVendorDocument(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().vendorId == existing().vendorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isWorkspaceMember(existing().workspaceId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['docType', 'documentNo', 'issuer', 'amount', 'issueDate', 'expiryDate', 'status', 'notes', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(docId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+    }
+
+    match /vendorWorkOrders/{woId} {
+      allow get: if isValidId(woId) && isWorkspaceMember(existing().workspaceId);
+      allow list: if isVerified() && (isAdmin() || resource.data.ownerId == request.auth.uid || isWorkspaceMember(resource.data.workspaceId));
+      allow create: if isVerified()
+        && isValidId(woId)
+        && isValidVendorWorkOrder(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isAdmin() || incoming().status in ['Draft', 'Pending'])
+        && isWorkspaceMember(incoming().workspaceId);
+      allow update: if isVerified()
+        && isValidId(woId)
+        && isValidVendorWorkOrder(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().vendorId == existing().vendorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isCheckerRole()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'amendmentValue', 'totalValue', 'revisionNo', 'amendmentNotes', 'updatedAt'])
+          ) || (
+            isWorkspaceMember(existing().workspaceId)
+            && existing().status != 'Closed'
+            && incoming().status in ['Draft', 'Pending']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['scopeSummary', 'boqItemRef', 'baseValue', 'amendmentValue', 'totalValue', 'paymentTerms', 'ldClause', 'retentionPercent', 'mobAdvanceAmount', 'tdsPercent', 'milestoneSummary', 'revisionNo', 'amendmentNotes', 'status', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(woId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid && existing().status in ['Draft', 'Pending']));
+    }
+
+    match /vendorBills/{billId} {
+      allow get: if isValidId(billId) && isWorkspaceMember(existing().workspaceId);
+      allow list: if isVerified() && (isAdmin() || resource.data.ownerId == request.auth.uid || isWorkspaceMember(resource.data.workspaceId));
+      allow create: if isVerified()
+        && isValidId(billId)
+        && isValidVendorRaBill(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isAdmin() || incoming().paymentStatus == 'Pending Approval')
+        && isWorkspaceMember(incoming().workspaceId);
+      allow update: if isVerified()
+        && isValidId(billId)
+        && isValidVendorRaBill(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().vendorId == existing().vendorId
+        && incoming().woId == existing().woId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isCheckerRole()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['paymentStatus', 'paidAmount', 'paidDate', 'paymentRefNo', 'paymentMode', 'paymentReceiptName', 'paymentReceiptLocalKey', 'paymentReceiptUrl', 'retentionReleasePcStatus', 'retentionReleaseDlpStatus', 'threeWayMatched', 'notes', 'updatedAt'])
+          ) || (
+            isWorkspaceMember(existing().workspaceId)
+            && existing().paymentStatus in ['Pending Approval', 'Rejected']
+            && incoming().paymentStatus == 'Pending Approval'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['mbRefNo', 'grnRefNo', 'poQty', 'grnQty', 'invoiceQty', 'threeWayMatched', 'cumulativeCertifiedAmount', 'previousBilledAmount', 'currentGrossAmount', 'gstPercent', 'gstAmount', 'retentionPercent', 'retentionAmount', 'mobAdvanceRecovery', 'tdsPercent', 'tdsAmount', 'freeIssuePenalty', 'safetyHoldback', 'totalDeductions', 'netPayable', 'paymentRefNo', 'paymentMode', 'paymentReceiptName', 'paymentReceiptLocalKey', 'paymentReceiptUrl', 'notes', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(billId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid && existing().paymentStatus == 'Pending Approval'));
+    }
+
+    match /vendorEvaluations/{evalId} {
+      allow get: if isValidId(evalId) && isWorkspaceMember(existing().workspaceId);
+      allow list: if isVerified() && (isAdmin() || resource.data.ownerId == request.auth.uid || isWorkspaceMember(resource.data.workspaceId));
+      allow create: if isVerified()
+        && isValidId(evalId)
+        && isValidVendorEvaluation(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isWorkspaceMember(incoming().workspaceId);
+      allow update: if isVerified()
+        && isValidId(evalId)
+        && isValidVendorEvaluation(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().vendorId == existing().vendorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow delete: if isValidId(evalId) && isAdmin();
+    }
+
+    // --- Non-PII Active Users Presence Directory (Super Admin hidden in UI) ---
+    match /activeUsers/{userId} {
+      allow get: if isValidId(userId) && isWorkspaceMember(existing().workspaceId);
+      allow list: if isVerified() && (isAdmin() || resource.data.uid == request.auth.uid || isWorkspaceMember(resource.data.workspaceId));
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isValidActiveUserPresence(incoming())
+        && incoming().uid == userId
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            request.auth.uid == userId
+            && isWorkspaceMember(incoming().workspaceId)
+            && incoming().isSuperAdmin == isBootstrappedAdmin()
+          )
+        );
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isValidActiveUserPresence(incoming())
+        && incoming().uid == existing().uid
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isOwner(userId)
+            && incoming().isSuperAdmin == existing().isSuperAdmin
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'department', 'lastLoginAt', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // --- Employee Payroll Directory ---
+    match /employees/{employeeId} {
+      allow get: if isValidId(employeeId) && isWorkspaceMember(existing().workspaceId);
+      allow list: if isVerified() && (isAdmin() || resource.data.ownerId == request.auth.uid || isWorkspaceMember(resource.data.workspaceId));
+      allow create: if isVerified()
+        && isValidId(employeeId)
+        && isValidEmployee(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isWorkspaceMember(incoming().workspaceId);
+      allow update: if isVerified()
+        && isValidId(employeeId)
+        && isValidEmployee(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isWorkspaceMember(existing().workspaceId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['empCode', 'fullName', 'email', 'phone', 'designation', 'department', 'siteLocation', 'joiningDate', 'bankName', 'accountNo', 'ifscCode', 'panNo', 'uanNo', 'esicNo', 'basicSalary', 'hra', 'conveyanceAllowance', 'specialAllowance', 'pfDeduction', 'esicDeduction', 'professionalTax', 'tdsDeduction', 'status', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(employeeId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+    }
+
+    // --- Monthly Salary Slips & Disbursements ---
+    match /salarySlips/{slipId} {
+      allow get: if isValidId(slipId) && isWorkspaceMember(existing().workspaceId);
+      allow list: if isVerified() && (isAdmin() || resource.data.ownerId == request.auth.uid || isWorkspaceMember(resource.data.workspaceId));
+      allow create: if isVerified()
+        && isValidId(slipId)
+        && isValidSalarySlip(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isWorkspaceMember(incoming().workspaceId);
+      allow update: if isVerified()
+        && isValidId(slipId)
+        && isValidSalarySlip(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().employeeId == existing().employeeId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isWorkspaceMember(existing().workspaceId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['paymentStatus', 'paymentMode', 'paymentRefNo', 'paymentReceiptName', 'paymentReceiptLocalKey', 'paymentReceiptUrl', 'emailSent', 'emailedAt', 'emailedBy', 'notes', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(slipId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+    }
+
+    // --- Super Admin Payslip Designer Templates (Write strictly restricted to Super Admin) ---
+    match /payslipTemplates/{templateId} {
+      allow get: if isValidId(templateId) && isWorkspaceMember(existing().workspaceId);
+      allow list: if isVerified() && (isAdmin() || isWorkspaceMember(resource.data.workspaceId));
+      allow create: if isSuperAdmin()
+        && isValidId(templateId)
+        && isValidPayslipTemplate(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSuperAdmin()
+        && isValidId(templateId)
+        && isValidPayslipTemplate(incoming())
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(templateId) && isSuperAdmin();
+    }
+
+    // --- Editable Role-Based Access Control (RBAC) Matrix (Write restricted to Admin/Super Admin) ---
+    match /rbacMatrix/{roleId} {
+      allow get: if isValidId(roleId) && isWorkspaceMember(existing().workspaceId);
+      allow list: if isVerified() && (isAdmin() || isWorkspaceMember(resource.data.workspaceId));
+      allow create: if isAdmin()
+        && isValidId(roleId)
+        && isValidRbacRoleRule(incoming())
+        && incoming().roleKey == roleId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(roleId)
+        && isValidRbacRoleRule(incoming())
+        && incoming().roleKey == existing().roleKey
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(roleId) && isAdmin();
+    }
+
+    // --- Sales Entry Register ---
+    match /salesEntries/{salesId} {
+      allow get: if isValidId(salesId) && isWorkspaceMember(existing().workspaceId);
+      allow list: if isVerified() && (isAdmin() || resource.data.ownerId == request.auth.uid || isWorkspaceMember(resource.data.workspaceId));
+      allow create: if isVerified()
+        && isValidId(salesId)
+        && isValidSalesEntry(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isHoOrDilbor() || incoming().hoStatus == 'Pending')
+        && isWorkspaceMember(incoming().workspaceId);
+      allow update: if isVerified()
+        && isValidId(salesId)
+        && isValidSalesEntry(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isHoOrDilbor()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['hoStatus', 'notes', 'updatedAt'])
+          ) || (
+            isAccountant()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['gstBillId', 'gstBillNo', 'paymentStatus', 'paymentMode', 'paymentRefNo', 'paymentReceiptName', 'paymentReceiptLocalKey', 'paymentReceiptUrl', 'notes', 'updatedAt'])
+          ) || (
+            isWorkspaceMember(existing().workspaceId)
+            && existing().ownerId == request.auth.uid
+            && existing().hoStatus != 'Approved'
+            && incoming().hoStatus == existing().hoStatus
+            && incoming().diff(existing()).affectedKeys().hasOnly(['salesNo', 'entryDate', 'financialYear', 'saleType', 'projectCode', 'workOrderRef', 'sector', 'customerName', 'customerGstin', 'customerState', 'customerAddress', 'customerEmail', 'description', 'hsnSacCode', 'quantity', 'unit', 'rate', 'taxableAmount', 'supplyType', 'gstRate', 'cgstAmount', 'sgstAmount', 'igstAmount', 'totalGstAmount', 'grandTotal', 'paymentStatus', 'paymentMode', 'paymentRefNo', 'paymentReceiptName', 'paymentReceiptLocalKey', 'paymentReceiptUrl', 'notes', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(salesId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid && existing().hoStatus != 'Approved'));
+    }
+
+    // --- Accountant GST Tax Bills (Creation & E-Sign/Seal strictly gated to Accountant / Finance / Admin) ---
+    match /gstBills/{billId} {
+      allow get: if isValidId(billId) && isWorkspaceMember(existing().workspaceId);
+      allow list: if isVerified() && (isAdmin() || resource.data.ownerId == request.auth.uid || isWorkspaceMember(resource.data.workspaceId));
+      allow create: if isVerified()
+        && isValidId(billId)
+        && isValidGstBill(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAccountant()
+        && isWorkspaceMember(incoming().workspaceId);
+      allow update: if isVerified()
+        && isValidId(billId)
+        && isValidGstBill(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isHoOrDilbor()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['hoStatus', 'notes', 'updatedAt'])
+          ) || (
+            isAccountant()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['invoiceNo', 'invoiceDate', 'dueDate', 'financialYear', 'salesEntryId', 'salesNo', 'projectId', 'projectCode', 'workOrderRef', 'raBillId', 'raBillNo', 'boqRevisionNo', 'sector', 'sellerName', 'sellerGstin', 'sellerAddress', 'sellerStateCode', 'buyerName', 'buyerGstin', 'buyerState', 'buyerAddress', 'buyerEmail', 'placeOfSupply', 'reverseCharge', 'ewayBillNo', 'irnNo', 'supplyType', 'items', 'taxableAmount', 'cgstAmount', 'sgstAmount', 'igstAmount', 'totalGstAmount', 'roundOff', 'grandTotal', 'paymentStatus', 'paymentMode', 'paymentRefNo', 'paymentReceiptName', 'paymentReceiptLocalKey', 'paymentReceiptUrl', 'signingStatus', 'signingMethod', 'signedByUid', 'signedByName', 'signedByDesignation', 'signedByEmail', 'signedAt', 'eSignCertId', 'signatureMode', 'signatureDataUrl', 'sealMode', 'sealDataUrl', 'emailSent', 'emailedAt', 'emailedBy', 'notes', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(billId) && (isAdmin() || (isAccountant() && existing().ownerId == request.auth.uid && existing().signingStatus == 'Unsigned'));
+    }
+
+    // --- Accountant Personal Seal & Signature Presets for GST Billing ---
+    match /accountantSignatories/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isWorkspaceMember(existing().workspaceId));
+      allow list: if isVerified() && (isAdmin() || resource.data.userId == request.auth.uid || isWorkspaceMember(resource.data.workspaceId));
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isValidAccountantSignatory(incoming())
+        && incoming().userId == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isAdmin() || (isAccountant() && isOwner(userId)));
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isValidAccountantSignatory(incoming())
+        && incoming().userId == existing().userId
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isAdmin() || (isAccountant() && isOwner(userId)));
+      allow delete: if isValidId(userId) && (isAdmin() || (isAccountant() && isOwner(userId)));
+    }
+
+    // --- Corporate Bank Accounts ---
+    match /bankAccounts/{accountId} {
+      allow get: if isValidId(accountId) && isWorkspaceMember(existing().workspaceId);
+      allow list: if isVerified() && (isAdmin() || resource.data.ownerId == request.auth.uid || isWorkspaceMember(resource.data.workspaceId));
+      allow create: if isVerified()
+        && isValidId(accountId)
+        && isValidBankAccount(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isWorkspaceMember(incoming().workspaceId);
+      allow update: if isVerified()
+        && isValidId(accountId)
+        && isValidBankAccount(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isWorkspaceMember(existing().workspaceId)
+            && (isAccountant() || isHoOrDilbor() || existing().ownerId == request.auth.uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['bankName', 'branchName', 'accountNumber', 'ifscCode', 'accountType', 'companyCode', 'openingBalance', 'currentBalance', 'status', 'notes', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(accountId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+    }
+
+    // --- Bank Statement & Manual Bank Ledger Entries ---
+    match /bankTransactions/{txnId} {
+      allow get: if isValidId(txnId) && isWorkspaceMember(existing().workspaceId);
+      allow list: if isVerified() && (isAdmin() || resource.data.ownerId == request.auth.uid || isWorkspaceMember(resource.data.workspaceId));
+      allow create: if isVerified()
+        && isValidId(txnId)
+        && isValidBankTransaction(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isWorkspaceMember(incoming().workspaceId)
+        && exists(/databases/$(database)/documents/bankAccounts/$(incoming().bankAccountId));
+      allow update: if isVerified()
+        && isValidId(txnId)
+        && isValidBankTransaction(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().bankAccountId == existing().bankAccountId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isWorkspaceMember(existing().workspaceId)
+            && (isAccountant() || isHoOrDilbor() || existing().ownerId == request.auth.uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['bankAccountLabel', 'txnDate', 'valueDate', 'description', 'chequeOrRefNo', 'debit', 'credit', 'balance', 'category', 'projectCode', 'reconciliationStatus', 'notes', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(txnId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+    }
+
+    // --- Term Loans & EMI Register ---
+    match /termLoans/{loanId} {
+      allow get: if isValidId(loanId) && isWorkspaceMember(existing().workspaceId);
+      allow list: if isVerified() && (isAdmin() || resource.data.ownerId == request.auth.uid || isWorkspaceMember(resource.data.workspaceId));
+      allow create: if isVerified()
+        && isValidId(loanId)
+        && isValidTermLoan(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isWorkspaceMember(incoming().workspaceId);
+      allow update: if isVerified()
+        && isValidId(loanId)
+        && isValidTermLoan(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isWorkspaceMember(existing().workspaceId)
+            && (isAccountant() || isHoOrDilbor() || existing().ownerId == request.auth.uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['lenderName', 'loanAccountNo', 'loanType', 'linkedAssetOrProject', 'sanctionedAmount', 'interestRatePa', 'tenureMonths', 'startDate', 'emiDueDay', 'emiAmount', 'totalInterest', 'totalPayable', 'emisPaid', 'principalOutstanding', 'nextEmiDate', 'processingFee', 'collateralDetails', 'lastPaymentDate', 'lastPaymentRefNo', 'lastPaymentReceiptName', 'lastPaymentReceiptLocalKey', 'lastPaymentReceiptUrl', 'status', 'notes', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(loanId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+    }
+
+    // --- Cash Credit (CC) & Overdraft Facilities with Renewal Alerts ---
+    match /ccLoans/{ccId} {
+      allow get: if isValidId(ccId) && isWorkspaceMember(existing().workspaceId);
+      allow list: if isVerified() && (isAdmin() || resource.data.ownerId == request.auth.uid || isWorkspaceMember(resource.data.workspaceId));
+      allow create: if isVerified()
+        && isValidId(ccId)
+        && isValidCcLoan(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isWorkspaceMember(incoming().workspaceId);
+      allow update: if isVerified()
+        && isValidId(ccId)
+        && isValidCcLoan(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isWorkspaceMember(existing().workspaceId)
+            && (isAccountant() || isHoOrDilbor() || existing().ownerId == request.auth.uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['bankName', 'accountNo', 'facilityType', 'linkedEntityOrProject', 'sanctionedLimit', 'drawingPower', 'utilizedAmount', 'interestRatePa', 'penalInterestRatePa', 'compoundingBasis', 'sanctionDate', 'renewalDueDate', 'alertDaysBefore', 'stockStatementDueDay', 'securityMarginPercent', 'accruedInterestMonth', 'lastReviewDate', 'lastTxnRefNo', 'lastTxnReceiptName', 'lastTxnReceiptLocalKey', 'status', 'notes', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(ccId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+    }
+
+    // --- Work Order BOQ Line Items (Original & Revised BOQ) ---
+    match /woBoqItems/{itemId} {
+      allow get: if isValidId(itemId) && isWorkspaceMember(existing().workspaceId);
+      allow list: if isVerified() && (isAdmin() || resource.data.ownerId == request.auth.uid || isWorkspaceMember(resource.data.workspaceId));
+      allow create: if isVerified()
+        && isValidId(itemId)
+        && isValidWoBoqItem(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isWorkspaceMember(incoming().workspaceId)
+        && (
+          exists(/databases/$(database)/documents/projects/$(incoming().projectId))
+          || existsAfter(/databases/$(database)/documents/projects/$(incoming().projectId))
+        );
+      allow update: if isVerified()
+        && isValidId(itemId)
+        && isValidWoBoqItem(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().projectId == existing().projectId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isWorkspaceMember(existing().workspaceId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['itemNo', 'description', 'category', 'hsnSac', 'unit', 'revisedQty', 'revisedRate', 'revisedAmount', 'revisionNo', 'status', 'remarks', 'sortOrder', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(itemId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+    }
+
+    // --- Work Order BOQ Revision Audit Log ---
+    match /woBoqRevisions/{revId} {
+      allow get: if isValidId(revId) && isWorkspaceMember(existing().workspaceId);
+      allow list: if isVerified() && (isAdmin() || resource.data.ownerId == request.auth.uid || isWorkspaceMember(resource.data.workspaceId));
+      allow create: if isVerified()
+        && isValidId(revId)
+        && isValidWoBoqRevision(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isWorkspaceMember(incoming().workspaceId)
+        && (
+          exists(/databases/$(database)/documents/projects/$(incoming().projectId))
+          || existsAfter(/databases/$(database)/documents/projects/$(incoming().projectId))
+        );
+      allow update: if isAdmin()
+        && isValidId(revId)
+        && isValidWoBoqRevision(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().projectId == existing().projectId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(revId) && isAdmin();
+    }
+
+    // --- Work Order BOQ-Locked Running Account (RA) Bills ---
+    match /woRaBills/{billId} {
+      allow get: if isValidId(billId) && isWorkspaceMember(existing().workspaceId);
+      allow list: if isVerified() && (isAdmin() || resource.data.ownerId == request.auth.uid || isWorkspaceMember(resource.data.workspaceId));
+      allow create: if isVerified()
+        && isValidId(billId)
+        && isValidWoRaBill(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isHoOrDilbor() || incoming().hoStatus == 'Pending')
+        && isWorkspaceMember(incoming().workspaceId)
+        && exists(/databases/$(database)/documents/projects/$(incoming().projectId));
+      allow update: if isVerified()
+        && isValidId(billId)
+        && isValidWoRaBill(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().projectId == existing().projectId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isHoOrDilbor()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['hoStatus', 'notes', 'updatedAt'])
+          ) || (
+            isAccountant()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['gstBillId', 'gstBillNo', 'notes', 'updatedAt'])
+          ) || (
+            isWorkspaceMember(existing().workspaceId)
+            && existing().ownerId == request.auth.uid
+            && existing().hoStatus != 'Approved'
+            && incoming().hoStatus == existing().hoStatus
+            && incoming().diff(existing()).affectedKeys().hasOnly(['raBillNo', 'billDate', 'mbRefNo', 'periodFrom', 'periodTo', 'items', 'previousGrossAmount', 'currentGrossAmount', 'cumulativeGrossAmount', 'escalationPercent', 'escalationAmount', 'subTotal', 'gstPercent', 'gstAmount', 'gstTds', 'labourCess', 'itTdsPercent', 'itTds', 'retentionPercent', 'retention', 'royaltyAmount', 'mobAdvanceRecovery', 'contraCharges', 'totalDeductions', 'netPayable', 'notes', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(billId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid && existing().hoStatus != 'Approved'));
+    }
+
+    // --- Work Order-Wise Site Expenses ---
+    match /siteExpenses/{expenseId} {
+      allow get: if isValidId(expenseId) && isWorkspaceMember(existing().workspaceId);
+      allow list: if isVerified() && (isAdmin() || resource.data.ownerId == request.auth.uid || isWorkspaceMember(resource.data.workspaceId));
+      allow create: if isVerified()
+        && isValidId(expenseId)
+        && isValidSiteExpense(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isHoOrDilbor() || incoming().hoStatus == 'Pending')
+        && isWorkspaceMember(incoming().workspaceId)
+        && exists(/databases/$(database)/documents/projects/$(incoming().projectId));
+      allow update: if isVerified()
+        && isValidId(expenseId)
+        && isValidSiteExpense(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().projectId == existing().projectId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isHoOrDilbor()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['hoStatus', 'notes', 'updatedAt'])
+          ) || (
+            isWorkspaceMember(existing().workspaceId)
+            && existing().ownerId == request.auth.uid
+            && existing().hoStatus != 'Approved'
+            && incoming().hoStatus == existing().hoStatus
+            && incoming().diff(existing()).affectedKeys().hasOnly(['voucherNo', 'expenseDate', 'projectCode', 'projectName', 'workOrderRef', 'sector', 'category', 'payeeName', 'description', 'billOrInvoiceNo', 'baseAmount', 'gstAmount', 'totalAmount', 'paymentStatus', 'paymentMode', 'paymentRefNo', 'receiptFileName', 'receiptMimeType', 'receiptLocalKey', 'receiptUrl', 'notes', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(expenseId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid && existing().hoStatus != 'Approved'));
+    }
+
+    // --- Fixed Assets Register (Land, Buildings, Plant & Machinery, Vehicles) ---
+    match /fixedAssets/{assetId} {
+      allow get: if isValidId(assetId) && isWorkspaceMember(existing().workspaceId);
+      allow list: if isVerified() && (isAdmin() || resource.data.ownerId == request.auth.uid || isWorkspaceMember(resource.data.workspaceId));
+      allow create: if isVerified()
+        && isValidId(assetId)
+        && isValidFixedAsset(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isHoOrDilbor() || incoming().hoStatus == 'Pending')
+        && isWorkspaceMember(incoming().workspaceId);
+      allow update: if isVerified()
+        && isValidId(assetId)
+        && isValidFixedAsset(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isHoOrDilbor()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['hoStatus', 'notes', 'updatedAt'])
+          ) || (
+            isWorkspaceMember(existing().workspaceId)
+            && existing().ownerId == request.auth.uid
+            && existing().hoStatus != 'Approved'
+            && incoming().hoStatus == existing().hoStatus
+            && incoming().diff(existing()).affectedKeys().hasOnly(['assetCode', 'assetCategory', 'assetName', 'companyCode', 'projectId', 'projectCode', 'location', 'registrationNo', 'plotOrKhataNo', 'areaQuantity', 'areaUnit', 'sellerOrVendor', 'purchaseDate', 'purchaseCost', 'stampAndRegCost', 'totalAcquisitionCost', 'currentMarketValue', 'depreciationRatePa', 'ownershipStatus', 'mortgageOrLoanRef', 'insurancePolicyNo', 'insuranceExpiry', 'deedFileName', 'deedMimeType', 'deedLocalKey', 'deedUrl', 'notes', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(assetId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid && existing().hoStatus != 'Approved'));
+    }
+  }
+}
